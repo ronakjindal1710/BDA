@@ -1,0 +1,23 @@
+{
+  "T_MODERATE": 0.75,
+  "T_HEAVY": 0.5,
+  "OCC_MAX": 100.0,
+  "labeled_rows": 166183446,
+  "evaluable_rows": 13375594,
+  "evaluable_pct": 8.0487,
+  "levels": {
+    "normal": 11530422,
+    "heavy": 315744,
+    "unknown": 148820817,
+    "no_speed": 7794,
+    "no_traffic": 3979241,
+    "moderate": 1529428
+  },
+  "episodes": 459372,
+  "sensors": 4769,
+  "episode_duration_min": {
+    "min": 15.0,
+    "mean": 60.25090776103028,
+    "max": 169905.0
+  }
+}

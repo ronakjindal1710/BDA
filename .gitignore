@@ -1,0 +1,22 @@
+# Data and generated artefacts
+data/
+reports/query_outputs/
+reports/figures/
+dashboard/data/
+tools/
+screenshots/
+*.log
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Spark / editor
+spark-warehouse/
+metastore_db/
+.derby.log
+.idea/
+.vscode/

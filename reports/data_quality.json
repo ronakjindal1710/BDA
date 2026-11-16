@@ -1,0 +1,101 @@
+{
+  "overall": {
+    "rows": 166337089,
+    "valid_rows": 166183446,
+    "read_error_rows": 0,
+    "interpolated_rows": 10054444,
+    "suspect_rows": 148758346,
+    "null_speed": 0,
+    "null_flow": 153643,
+    "null_occupancy": 153643,
+    "duplicates_removed": 0,
+    "raw_rows": 166337089,
+    "valid_pct": 99.9076
+  },
+  "monthly": [
+    {
+      "month": 1,
+      "rows": 14080624,
+      "valid_pct": 100.0,
+      "interp": 772996,
+      "err": 0
+    },
+    {
+      "month": 2,
+      "rows": 13188212,
+      "valid_pct": 100.0,
+      "interp": 680867,
+      "err": 0
+    },
+    {
+      "month": 3,
+      "rows": 14097548,
+      "valid_pct": 100.0,
+      "interp": 672383,
+      "err": 0
+    },
+    {
+      "month": 4,
+      "rows": 13645320,
+      "valid_pct": 100.0,
+      "interp": 656296,
+      "err": 0
+    },
+    {
+      "month": 5,
+      "rows": 14125288,
+      "valid_pct": 100.0,
+      "interp": 792563,
+      "err": 0
+    },
+    {
+      "month": 6,
+      "rows": 13665130,
+      "valid_pct": 100.0,
+      "interp": 772606,
+      "err": 0
+    },
+    {
+      "month": 7,
+      "rows": 14096247,
+      "valid_pct": 99.991,
+      "interp": 772114,
+      "err": 0
+    },
+    {
+      "month": 8,
+      "rows": 14082652,
+      "valid_pct": 99.979,
+      "interp": 909543,
+      "err": 0
+    },
+    {
+      "month": 9,
+      "rows": 13604466,
+      "valid_pct": 99.969,
+      "interp": 854019,
+      "err": 0
+    },
+    {
+      "month": 10,
+      "rows": 14063600,
+      "valid_pct": 99.871,
+      "interp": 1171112,
+      "err": 0
+    },
+    {
+      "month": 11,
+      "rows": 13604080,
+      "valid_pct": 99.734,
+      "interp": 1127710,
+      "err": 0
+    },
+    {
+      "month": 12,
+      "rows": 14083922,
+      "valid_pct": 99.355,
+      "interp": 872235,
+      "err": 0
+    }
+  ]
+}

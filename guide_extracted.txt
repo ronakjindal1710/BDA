@@ -1,0 +1,3063 @@
+Smart Urban Traffic Congestion Analysis 
+Using Big Data Analytics (GO-MO Dataset, 
+2024)
+End-to-end implementation guide: Python · HDFS · Spark/PySpark/Spark SQL · Parquet ·
+MongoDB · Streamlit/Plotly
+0. How to Use This Guide (Read First)
+This guide was written without access to your files, so it separates two kinds of
+statements:
+Schema-safety mechanism. Every script reads column names from one file,
+config/settings.py . If your real column names differ, you change one dictionary and
+the whole pipeline keeps working. This is how the guide stays correct for a dataset I have
+not seen.
+Scope rules enforced throughout: 2024 records only · no
+ML/regression/clustering/forecasting · no full-dataset Pandas · no invented statistics ·
+descriptive congestion classification only.
+Order of work: Phase 1 (setup) → Phase 2 (inspect, fill the data dictionary) → everything
+else. Do not skip Phase 2.
+Tag Meaning
+[VERIFIED] Arithmetic or fact that does not depend on your
+data (e.g. 2024 is a leap year, so a 15-minute sensor
+has at most 96 × 366 = 35,136 rows).
+[ASSUMED] Taken from your brief (columns sensor_id ,
+entry_date , traffic_intensity ,
+sensor_occupancy , avg_speed , read_error ,
+is_interpolated ). Must be confirmed in Phase 2.
+[RUN & PASTE] A place where your own execution output goes.
+Nothing in this guide pretends to be an actual
+result.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 1 of 80
+1. Project Overview
+The project ingests 15-minute traffic-sensor measurements from the GO-MO urban
+mobility dataset, restricts them to calendar year 2024, stores them as month-partitioned
+Parquet on HDFS, analyses them with Spark SQL/PySpark, stores small analytical
+summaries in MongoDB, and presents findings in a Streamlit dashboard.
+What makes it a Big Data project (and not a Pandas project):
+Row volume: sensors × 96 readings/day × 366 days . With N sensors that is N ×
+35,136  rows. Even N = 1,000 gives ~35 million rows for 2024 alone [VERIFIED
+arithmetic; N is yours to measure].
+Columnar storage, partition pruning, predicate pushdown and distributed
+aggregation are used and measured.
+Analysis is built on SQL-style declarative queries (window functions, CTEs, percentile
+baselines) over the full 2024 population, not samples.
+2. Problem Statement
+Urban congestion varies with hour, weekday, month, road and sensor. Single-machine
+tools struggle with years of multi-sensor data. We use Big Data technology to (a) process
+the 2024 records at scale, (b) find recurring congestion patterns and hotspots, (c)
+quantify temporal variation, and (d) surface insights useful for traffic management.
+3. Objectives
+# Objective Delivered in
+O1 Distributed processing of sensor data §12, §13
+O2 Extract 2024 only §9
+O3 Peak hours and recurring congestion §15-B, §16
+O4 Congested sensors and geographic hotspots §15-C/D, §19
+O5 Weekday/weekend/month/interval comparison §15-B, §18
+O6 Intensity–speed–occupancy relationships §17
+O7 Advanced Spark SQL / PySpark queries §15-F
+O8 MongoDB document aggregation §14
+O9 Visualizations and dashboard §20
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 2 of 80
+4. Dataset Understanding
+4.1 What the brief tells us
+GO-MO (Graph-augmented Open-source urban MObility): multi-year (about 2015–2024),
+thousands of sensors, 15-minute resolution [ASSUMED from brief]. Candidate columns:
+sensor_id, entry_date, traffic_intensity, sensor_occupancy, avg_speed,
+read_error, is_interpolated  [ASSUMED].
+4.2 Things that must be verified (inspection checklist)
+# Objective Delivered in
+O10 Performance and scalability evaluation §21
+# Question How it is answered Result
+1 Directory tree, file list, formats,
+compression
+inspect_01_files.py [RUN &
+PASTE]
+2 Which files are traffic vs. sensor
+metadata
+inspect_01_files.py [RUN &
+PASTE]
+3 Real column names and types inspect_02_spark.py [RUN &
+PASTE]
+4 Timestamp format and timezone sample rows [RUN &
+PASTE]
+5 Date range; how to select 2024 inspect_02_spark.py [RUN &
+PASTE]
+6 2024 row count, sensor count, rows per
+month
+inspect_02_spark.py [RUN &
+PASTE]
+7 Nulls, duplicates, invalid values inspect_02_spark.py [RUN &
+PASTE]
+8 Share of read_error  /
+is_interpolated  rows
+inspect_03_quality.py [RUN &
+PASTE]
+9 Metadata join key and coordinates
+present?
+inspect_04_metadata.py [RUN &
+PASTE]
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 3 of 80
+Timezone/DST caution. If timestamps are local time, the two DST changes in 2024 create
+a 23-hour day and a 25-hour day (or duplicate/missing 02:00–03:00 slots). Check for
+duplicates and gaps on those dates before trusting hourly profiles. If timestamps are UTC,
+convert to the city's local zone before computing hour-of-day or weekday (local rush hour
+is what matters). Which case you have is unknown until you inspect.
+4.3 Inspection scripts (read-only, never load everything into RAM)
+scripts/inspect/inspect_01_files.py  – structure, sizes, headers, samples (streams
+only the first lines of each file):
+import os, sys, gzip, csv
+root = sys.argv[1]
+def human(n):
+    for u in ["B", "KB", "MB", "GB", "TB"]:
+        if n < 1024: return f"{n:.1f} {u}"
+        n /= 1024
+total = 0
+for dp, _, files in os.walk(root):
+    for f in sorted(files):
+        p = os.path.join(dp, f); sz = os.path.getsize(p); total += sz
+        print(f"{human(sz):>10}  {os.path.relpath(p, root)}")
+print("TOTAL:", human(total), "\n")
+def peek(p, n=5):
+    low = p.lower()
+    if low.endswith((".csv", ".csv.gz", ".txt", ".tsv")):
+        opener = gzip.open if low.endswith(".gz") else open
+        with opener(p, "rt", errors="replace") as fh:
+            head = [fh.readline() for _ in range(3)]
+            try: print("    delimiter:", 
+repr(csv.Sniffer().sniff("".join(head)).delimiter))
+            except Exception: print("    delimiter: unknown")
+            fh.seek(0)
+            for i, line in enumerate(fh):
+                print("   ", line.rstrip()[:300])
+                if i >= n: break
+    elif low.endswith(".parquet"):
+# Question How it is answered Result
+10 Size of 2024 subset in CSV vs Parquet du -sh [RUN &
+PASTE]
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 4 of 80
+        import pyarrow.parquet as pq
+        pf = pq.ParquetFile(p)
+        print("    rows:", pf.metadata.num_rows, "row groups:", 
+pf.metadata.num_row_groups)
+        print("   ", pf.schema_arrow)
+    elif low.endswith(".json"):
+        print("   ", open(p).read(500))
+for dp, _, files in os.walk(root):
+    for f in sorted(files):
+        p = os.path.join(dp, f)
+        print("\n==", os.path.relpath(p, root))
+        try: peek(p)
+        except Exception as e: print("    (could not peek:", e, ")")
+Run: python scripts/inspect/inspect_01_files.py /path/to/gomo | tee
+reports/inspect_01_files.txt
+scripts/inspect/inspect_02_spark.py  – schema, range, 2024 count, sensors, nulls,
+duplicates, numeric profile:
+import sys
+sys.path.append(".")
+from pyspark.sql import SparkSession, functions as F
+from config.settings import COL
+PATH = sys.argv[1]
+spark = SparkSession.builder.appName("gomo-inspect").getOrCreate()
+spark.sparkContext.setLogLevel("WARN")
+rd = spark.read
+df = rd.parquet(PATH) if PATH.endswith(".parquet") else rd.option("header", 
+True).option("inferSchema", True).csv(PATH)
+df.printSchema(); df.show(5, truncate=False)
+df = df.withColumn("_ts", F.to_timestamp(F.col(COL["ts"])))
+print("unparsable timestamps:", df.filter(F.col("_ts").isNull() & 
+F.col(COL["ts"]).isNotNull()).count())
+df.agg(F.min("_ts").alias("min_ts"), 
+F.max("_ts").alias("max_ts")).show(truncate=False)
+d24 = df.filter(F.year("_ts") == 2024).cache()
+print("2024 rows   :", d24.count())
+print("2024 sensors:", d24.select(COL["sensor"]).distinct().count())
+d24.groupBy(F.month("_ts").alias("month")).count().orderBy("month").show(12)
+d24.select([F.sum(F.col(c).isNull().cast("int")).alias(c) for c in 
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 5 of 80
+d24.columns]).show(truncate=False)
+print("duplicate (sensor, ts):", d24.count() - 
+d24.dropDuplicates([COL["sensor"], "_ts"]).count())
+num = [c for c, t in d24.dtypes if t in ("int", "bigint", "double", "float")]
+d24.select(num).summary("min", "1%", "25%", "50%", "75%", "99%", 
+"max").show(truncate=False)
+scripts/inspect/inspect_03_quality.py  – flag shares and invalid values:
+import sys; sys.path.append(".")
+from pyspark.sql import SparkSession, functions as F
+from config.settings import COL, RAW_TRAFFIC_PATH
+spark = SparkSession.builder.appName("gomo-quality").getOrCreate()
+df = spark.read.option("header", True).option("inferSchema", 
+True).csv(RAW_TRAFFIC_PATH)
+df = df.withColumn("_ts", F.to_timestamp(COL["ts"])).filter(F.year("_ts") == 
+2024)
+n = df.count()
+for flag in (COL["err"], COL["interp"]):
+    if flag in df.columns:
+        print(flag); df.groupBy(flag).count().withColumn("pct", 
+F.round(F.col("count")/n*100, 3)).show()
+# invalid-value probes (adjust after seeing the summary)
+speed, flow, occ = COL["speed"], COL["flow"], COL["occ"]
+df.agg(
+    F.sum((F.col(speed) < 0).cast("int")).alias("neg_speed"),
+    F.sum((F.col(flow) < 0).cast("int")).alias("neg_flow"),
+    F.sum((F.col(occ) < 0).cast("int")).alias("neg_occ"),
+    F.sum((F.col(occ) > 100).cast("int")).alias("occ_gt_100"),
+    F.sum(((F.col(speed) == 0) & (F.col(flow) > 
+0)).cast("int")).alias("zero_speed_with_flow"),
+).show()
+scripts/inspect/inspect_04_metadata.py  – can traffic join to metadata?
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 6 of 80
+import sys; sys.path.append(".")
+from pyspark.sql import SparkSession
+from config.settings import COL, RAW_TRAFFIC_PATH, RAW_META_PATH, META_KEY
+spark = SparkSession.builder.appName("gomo-meta").getOrCreate()
+meta = spark.read.option("header", True).option("inferSchema", 
+True).csv(RAW_META_PATH)
+meta.printSchema(); meta.show(5, truncate=False)
+traffic_ids = spark.read.option("header", 
+True).csv(RAW_TRAFFIC_PATH).select(COL["sensor"]).distinct()
+print("traffic sensors :", traffic_ids.count())
+print("metadata sensors:", meta.select(META_KEY).distinct().count())
+print("traffic w/o metadata:", traffic_ids.join(meta, 
+traffic_ids[COL["sensor"]] == meta[META_KEY], "left_anti").count())
+print("metadata w/o traffic:", meta.join(traffic_ids, meta[META_KEY] == 
+traffic_ids[COL["sensor"]], "left_anti").count())
+If the metadata has no coordinates, §19 switches to the alternative described there (do
+not invent coordinates).
+4.4 Data dictionary (fill after inspection)
+The unit of intensity (per 15 min vs per hour) and occupancy (percent vs fraction) change
+every threshold you set. Resolve them from the dataset documentation, not by guessing.
+Logical
+name
+Actual column
+[VERIFY]
+Type Meaning
+(assumed)
+Unit Valid range
+[VERIFY]
+Null
+count
+[RUN]
+sensor sensor_id string/int Sensor identifier – –
+ts entry_date timestamp Start (or end?) of
+15-min interval
+local/UTC? 2024-01-01
+… 2024-12-
+31
+flow traffic_intensity int Vehicles per
+interval (or per
+hour?)
+veh/15 min or
+veh/h?
+≥ 0
+occ sensor_occupancy double Share of time
+sensor is
+occupied
+% or
+fraction?
+0–100 or 0–1
+speed avg_speed double Mean vehicle
+speed
+km/h? ≥ 0
+err read_error int/bool Sensor reported a
+read error
+flag 0/1
+interp is_interpolated int/bool Value filled by
+interpolation
+flag 0/1
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 7 of 80
+5. Dataset Schema (Config Layer)
+config/settings.py : the single place schema names live.
+"""Edit ONLY this file after Phase 2. Everything else reads from here."""
+import os
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# --- raw inputs (set after inspection) ---
+RAW_TRAFFIC_PATH = os.path.join(BASE, "data/raw/traffic")     # file or 
+folder (CSV/CSV.GZ/Parquet)
+RAW_META_PATH    = os.path.join(BASE, "data/raw/metadata.csv")
+TS_FORMAT = None   # e.g. "yyyy-MM-dd HH:mm:ss" if auto-parsing fails
+SOURCE_TZ = None   # e.g. "UTC" if raw is UTC; None if already local
+LOCAL_TZ  = None   # e.g. "Europe/Madrid" -- ONLY after verifying the 
+dataset's city/zone
+# --- logical -> actual column names (VERIFY in Phase 2) ---
+COL = {
+    "sensor": "sensor_id",
+    "ts":     "entry_date",
+    "flow":   "traffic_intensity",
+    "occ":    "sensor_occupancy",
+    "speed":  "avg_speed",
+    "err":    "read_error",
+    "interp": "is_interpolated",
+}
+META_KEY = "sensor_id"                     # join key in metadata
+META_LAT, META_LON = None, None            # set only if coordinates exist
+# --- storage ---
+HDFS_URI = "hdfs://localhost:9000"
+HDFS_RAW24   = f"{HDFS_URI}/gomo/raw2024"
+HDFS_CLEAN   = f"{HDFS_URI}/gomo/clean"
+HDFS_RESULTS = f"{HDFS_URI}/gomo/results"
+LOCAL_CLEAN  = os.path.join(BASE, "data/processed/clean")  # fallback if HDFS 
+is unavailable
+YEAR = 2024
+Pipeline Spark code uses from config.settings import COL , so renaming a column
+never requires touching a query.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 8 of 80
+6. Technology Selection and Justification
+Why MongoDB is not redundant. Spark answers heavy scan-and-aggregate questions
+over tens of millions of rows. The dashboard instead asks small, selective questions
+("hourly profile of sensor X", "top 20 hotspots in July"). Pre-computed documents in
+MongoDB answer those in milliseconds without starting Spark, and the document model
+fits nested structures such as a sensor profile that contains 24 hourly entries. Part of the
+marks come from demonstrating that equivalent aggregations in Mongo and Spark agree
+(§22).
+Technology Role in this project Interacts with Alternative Verdict
+Python 3.10+ Glue: inspection, orchestration,
+dashboard
+All – Essential
+HDFS Storage for the 2024 subset and result
+Parquet; demonstrates distributed
+storage, block replication, hdfs dfs
+tooling
+Spark reads/writes
+hdfs://…
+Local FS,
+S3/MinIO
+Include (pseudo-
+distributed). Honest
+limit: one node,
+replication factor 1,
+so no true fault
+tolerance
+Apache Spark Distributed engine for cleaning,
+aggregation, percentiles, window
+functions
+HDFS, Parquet, MongoDB Dask, Hive,
+Trino, DuckDB
+Essential
+PySpark DataFrame API, orchestration of Spark
+jobs
+Spark Scala Essential
+Spark SQL The analytical query layer (core of the
+marking scheme)
+DataFrames via temp
+views
+HiveQL Essential
+Parquet (Snappy) Columnar, compressed, partitioned
+( month ) storage
+Spark, HDFS, pandas
+(small results only)
+ORC, CSV Essential
+MongoDB Stores small aggregated outputs
+(sensor profiles, hourly/monthly stats,
+hotspots, congestion rankings) and
+sensor metadata. Serves low-latency
+filtered lookups for the dashboard and
+demonstrates
+$match/$group/$lookup/$unwind
+Written from Spark
+(pymongo or connector),
+read by Streamlit
+PostgreSQL,
+Parquet only
+Include for
+summaries only.
+Never store raw
+rows
+Streamlit Interactive dashboard over pre-
+aggregated results
+Reads result
+Parquet/MongoDB
+Dash, Superset Include
+Plotly Interactive charts and maps
+(dashboard)
+Streamlit – Include
+Matplotlib/Seaborn Static, report-ready figures and
+heatmaps
+Result Parquet via pandas – Include
+Hive / Kafka / Airflow /
+HBase
+– – – Excluded: no
+meaningful role in a
+batch, historical-
+analysis project
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 9 of 80
+Hardware assumption [ASSUMED]: a laptop/desktop with 8–16 GB RAM, 4+ cores, 50+
+GB free disk, preferably Linux or Windows WSL2 (Ubuntu). Native Windows Hadoop
+requires winutils  and is fragile; WSL2 is strongly recommended. Spark runs in
+local[*]  mode with HDFS in pseudo-distributed mode. This is a legitimate learning
+setup, but it does not show true cluster speed-ups; say so in your report.
+7. System Architecture
+7.1 High-level architecture
+flowchart LR
+  A[GO-MO raw files<br/>2015-2024] --> B[2024 extraction<br/>Spark, filter by 
+timestamp]
+  B --> C[Validation and cleaning<br/>flags, dedup, range checks]
+  C --> D[(HDFS<br/>/gomo/clean Parquet by month)]
+  D --> E[Spark SQL / PySpark<br/>analytics]
+  E --> F[(HDFS results Parquet)]
+  E --> G[(MongoDB<br/>summaries only)]
+  F --> H[Streamlit + Plotly dashboard]
+  G --> H
+  F --> I[Matplotlib/Seaborn report figures]
+7.2 Detailed component architecture
+flowchart TB
+  subgraph Storage
+    HDFS[(HDFS NameNode + DataNode<br/>replication=1)]
+    MG[(MongoDB<br/>gomo_db)]
+  end
+  subgraph Compute[Spark local mode]
+    DR[Driver: plans DAG, Catalyst optimizer]
+    EX[Executors: scan, shuffle, aggregate]
+    SQL[Spark SQL temp views]
+  end
+  subgraph Apps
+    P1[extract_2024.py]
+    P2[clean_validate.py]
+    P3[queries/*.sql and *.py]
+    P4[export_to_mongo.py]
+    P5[dashboard/app.py]
+  end
+  P1 --> DR --> EX --> HDFS
+  P2 --> DR
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 10 of 80
+  P3 --> SQL --> DR
+  EX --> HDFS
+  P4 --> MG
+  P5 --> MG
+  P5 --> HDFS
+7.3 End-to-end data flow
+flowchart LR
+  R[raw CSV/GZ] -->|read + filter year=2024| S1[stage 1: raw2024 Parquet]
+  S1 -->|flag, dedup, validate, join metadata| S2[stage 2: clean Parquet 
+month=01..12]
+  S2 -->|sensor baselines percentiles| S3[sensor_baseline]
+  S2 --> S4[congestion_labeled]
+  S3 --> S4
+  S4 --> S5[aggregates: hourly, monthly, sensor, episodes]
+  S5 --> M[(MongoDB collections)]
+  S5 --> D[Dashboard]
+7.4 Data storage architecture
+flowchart TB
+  subgraph HDFS
+    A[/gomo/raw2024/<br/>stage-1 extraction/]
+    B[/gomo/clean/year=2024/month=MM/<br/>fact table/]
+    C[/gomo/dim/sensors/<br/>metadata/]
+    D[/gomo/results/&lt;name&gt;/<br/>small aggregates/]
+  end
+  subgraph MongoDB
+    E[sensor_profiles]
+    F[hourly_stats]
+    G[monthly_stats]
+    H[congestion_hotspots]
+    I[sensors_meta]
+  end
+  D --> E & F & G & H
+  C --> I
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 11 of 80
+7.5 Query execution workflow
+flowchart LR
+  Q[Spark SQL / DataFrame code] --> P[Parse + analyze]
+  P --> L[Catalyst logical plan]
+  L --> O[Optimize: predicate pushdown,<br/>column pruning, partition 
+pruning]
+  O --> PH[Physical plan]
+  PH --> T[Tasks per partition]
+  T --> SH[Shuffle for groupBy/join/window]
+  SH --> R[Result: show / write / collect]
+8. Data Flow Explained
+1. Extraction reads the raw files with Spark (never Pandas), parses the timestamp,
+keeps year == 2024 , and writes raw2024  Parquet. Reading raw CSV once and never
+again is the main saving.
+2. Cleaning adds boolean quality flags and removes only provably impossible rows
+(policy in §10), de-duplicates (sensor, timestamp) , derives
+year/month/day/hour/dow/is_weekend , joins metadata, and writes month-
+partitioned Parquet to HDFS.
+3. Analytics reads only the clean layer. Spark SQL views are registered over it; every
+query in §15 starts from here.
+4. Summaries (a few thousand to a few hundred thousand rows) are written to
+results/  as Parquet and loaded into MongoDB.
+5. Presentation: Streamlit reads results/MongoDB. It never scans the clean fact table,
+which is why the dashboard stays fast.
+Alternatives considered: Hive instead of Spark SQL (slower, needs metastore); DuckDB
+(excellent for 35M rows on one laptop, but does not demonstrate distributed processing,
+which the rubric rewards); loading into a relational DB (works, but not a Big Data stack).
+9. 2024 Data Extraction
+9.1 Strategy
+Concern Approach
+Never load all rows in RAM Spark reads lazily and streams partitions; the
+pandas fallback uses chunksize
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 12 of 80
+Time-zone handling (decide after Phase 2). src/common.py  sets the Spark session time
+zone to UTC. If the file holds naive local wall-clock times, parsing them under a UTC
+session keeps the wall-clock hour untouched, which is exactly what hour-of-day analysis
+needs. If the file holds true UTC and you know the city's zone, set SOURCE_TZ='UTC'  and
+LOCAL_TZ='<zone>' ; the extraction script converts with from_utc_timestamp .
+Concern Approach
+Compressed input Spark reads .csv.gz  natively. Gzip is not
+splittable: one .gz  file = one task. Many medium
+files parallelise well; one giant .gz  does not
+(repartition right after reading)
+Read only what is needed If raw files are organised per year, point
+RAW_TRAFFIC_PATH  at 2024 files only. If not, Spark
+must scan everything once; that single scan is the
+cost of extraction, and you never repeat it
+Schema inference inferSchema=True  triggers an extra full pass; for
+big CSV read as strings and cast explicitly (done
+below)
+Timestamp filter Half-open range >= 2024-01-01 AND < 2025-01-
+01  on a parsed timestamp (safer than string prefix
+matching and friendlier to pushdown)
+Output Parquet raw2024 : typed, compressed, never re-
+parsed from CSV again
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 13 of 80
+9.2 Shared helper src/common.py
+import time
+from contextlib import contextmanager
+from pyspark.sql import SparkSession
+def get_spark(name, master='local[*]', driver_mem='6g', shuffle_parts=48):
+    '''Local-mode session. With spark-submit pass --driver-memory instead 
+(JVM already started).'''
+    return (SparkSession.builder.appName(name).master(master)
+            .config('spark.driver.memory', driver_mem)
+            .config('spark.sql.shuffle.partitions', shuffle_parts)
+            .config('spark.sql.adaptive.enabled', 'true')
+            .config('spark.sql.session.timeZone', 'UTC')
+            .getOrCreate())
+@contextmanager
+def timed(label):
+    '''Wall-clock timer. Spark is lazy, so trigger an ACTION (count/write) 
+inside the block.'''
+    t0 = time.perf_counter()
+    yield
+    print(f'[timing] {label}: {time.perf_counter() - t0:.2f}s')
+9.3 src/etl/extract_2024.py
+import sys
+sys.path.append('.')
+from pyspark.sql import functions as F
+from config.settings import (COL, RAW_TRAFFIC_PATH, HDFS_RAW24, TS_FORMAT, 
+SOURCE_TZ, LOCAL_TZ, YEAR)
+from src.common import get_spark, timed
+spark = get_spark('extract_2024')
+spark.sparkContext.setLogLevel('WARN')
+p = RAW_TRAFFIC_PATH
+if p.lower().rstrip('/').endswith('parquet'):
+    raw = spark.read.parquet(p)
+else:
+    raw = spark.read.option('header', True).option('inferSchema', 
+False).csv(p)   # all strings, cast later
+ts = F.to_timestamp(F.col(COL['ts']), TS_FORMAT) if TS_FORMAT else 
+F.to_timestamp(F.col(COL['ts']))
+if SOURCE_TZ == 'UTC' and LOCAL_TZ:
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 14 of 80
+    ts = F.from_utc_timestamp(ts, LOCAL_TZ)
+df = (raw.withColumn('ts', ts)
+         .filter((F.col('ts') >= f'{YEAR}-01-01') & (F.col('ts') < f'{YEAR + 
+1}-01-01')))
+with timed('extract 2024 -> parquet'):
+    (df.repartition(24)                      # ~24 files; adjust after 
+measuring size
+       .write.mode('overwrite').option('compression', 
+'snappy').parquet(HDFS_RAW24))
+out = spark.read.parquet(HDFS_RAW24)
+print('rows:', out.count())
+out.agg(F.min('ts').alias('min_ts'), 
+F.max('ts').alias('max_ts')).show(truncate=False)
+out.groupBy(F.month('ts').alias('month')).count().orderBy('month').show(12)
+Validation: min_ts >= 2024-01-01 , max_ts < 2025-01-01 , all 12 months present, row
+count equal to the 2024 count printed by inspect_02_spark.py . Record the numbers in
+reports/extraction_report.md  [RUN & PASTE].
+Fallback with no Spark (memory-safe pandas chunks),
+src/etl/extract_2024_chunked.py :
+import sys, pandas as pd
+sys.path.append('.')
+from config.settings import COL, RAW_TRAFFIC_PATH
+first = True
+for chunk in pd.read_csv(RAW_TRAFFIC_PATH, chunksize=500_000):      # 500k 
+rows at a time, never whole file
+    t = pd.to_datetime(chunk[COL['ts']], errors='coerce')
+    out = chunk[(t >= '2024-01-01') & (t < '2025-01-01')]
+    out.to_csv('data/extracted_2024/traffic_2024.csv', mode='w' if first else 
+'a', header=first, index=False)
+    first = False
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 15 of 80
+10. Data Preprocessing
+10.1 Clean-layer contract (fixed schema used by every later query)
+Add to config/settings.py : OCC_MAX = 100 # set 1.0 if occupancy is a fraction
+(from the data dictionary) .
+Column Type Description
+sensor_id string Sensor key
+ts timestamp Reading time
+flow double Raw traffic_intensity
+occupancy double Raw sensor_occupancy
+speed double Raw avg_speed
+read_error int (0/1) Sensor error flag (0 if the dataset has no such
+column; document it)
+is_interpolated int (0/1) Interpolation flag (same rule)
+is_valid boolean Row passes all validity rules (10.2)
+is_suspect boolean Plausibility warning kept, not removed (e.g. speed
+0 with flow > 0)
+month , day , hour ,
+slot
+int Derived. slot  = 0..95 (quarter-hour of day)
+dow int ISO weekday 1=Mon..7=Sun
+is_weekend boolean dow >= 6
+metadata columns – Left-joined sensor attributes (names taken from
+your metadata file)
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 16 of 80
+10.2 Policy: nothing is blindly deleted
+Issue Detection Action Impact if removed vs
+retained
+Null in
+speed/flow/occupancy
+isNull Keep row,
+is_valid=false
+Aggregates
+(AVG/PERCENTILE)
+ignore nulls anyway;
+keeping rows
+preserves true record
+counts for coverage
+analysis
+Duplicate (sensor_id,
+ts)
+window
+row_number
+Keep one: prefer
+read_error=0 , then
+non-interpolated
+Keeping duplicates
+double-weights those
+instants and biases
+averages and counts
+Impossible values
+(negative; occupancy
+above OCC_MAX )
+range checks is_valid=false These cannot be
+physical; including
+them corrupts
+min/max/mean
+read_error = 1 flag Retained in clean
+layer, excluded from
+analytics via
+is_valid
+The measured values
+are untrustworthy by
+the sensor's own
+report; including them
+contaminates
+baselines. Keeping
+them in storage lets us
+report how much data
+was lost
+is_interpolated = 1 flag Retained and valid,
+but excluded when
+computing sensor
+baselines; sensitivity
+query compares
+results with/without
+Interpolated values
+are estimates: they
+smooth real variation
+and can understate
+congestion spikes.
+Removing them leaves
+gaps and shortens
+episodes; keeping
+them in headline
+counts can inflate
+record totals. We do
+both and report the
+difference
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 17 of 80
+10.3 src/etl/clean_validate.py
+import sys
+sys.path.append('.')
+from pyspark.sql import functions as F, Window
+from config.settings import COL, HDFS_RAW24, HDFS_CLEAN, RAW_META_PATH, 
+META_KEY, OCC_MAX
+from src.common import get_spark, timed
+spark = get_spark('clean_validate')
+spark.sparkContext.setLogLevel('WARN')
+raw = spark.read.parquet(HDFS_RAW24)
+def flag(name):
+    '''Normalise 0/1/true/false text to int. Missing column -> 0 (document 
+this in the report).'''
+    if name is None or name not in raw.columns:
+        return F.lit(0)
+    s = F.lower(F.col(name).cast('string'))
+    return (F.when(F.col(name).isNull(), F.lit(0))
+             .when(s.isin('1', 'true', 't', 'yes', 'y'), 
+F.lit(1)).otherwise(F.lit(0)))
+df = raw.select(
+    F.col(COL['sensor']).cast('string').alias('sensor_id'),
+    F.col('ts'),
+    F.col(COL['flow']).cast('double').alias('flow'),
+    F.col(COL['occ']).cast('double').alias('occupancy'),
+    F.col(COL['speed']).cast('double').alias('speed'),
+    flag(COL.get('err')).alias('read_error'),
+    flag(COL.get('interp')).alias('is_interpolated'),
+Issue Detection Action Impact if removed vs
+retained
+Speed 0 with flow > 0 rule is_suspect=true ,
+kept
+May be a stopped
+queue (real
+congestion) or a faulty
+detector; not
+decidable from the
+data alone
+Speed 0 and flow 0 rule Kept, handled in
+congestion logic
+Empty road: speed is
+undefined, it is not
+congestion
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 18 of 80
+)
+# 1) de-duplicate (sensor, ts): prefer error-free, then non-interpolated
+w = Window.partitionBy('sensor_id', 'ts').orderBy(F.col('read_error').asc(), 
+F.col('is_interpolated').asc())
+n_before = df.count()
+df = df.withColumn('_rn', F.row_number().over(w)).filter('_rn = 
+1').drop('_rn')
+n_after = df.count()
+print(f'duplicates removed: {n_before - n_after}')
+# 2) validity + plausibility flags (rows are kept)
+notnull = F.col('flow').isNotNull() & F.col('speed').isNotNull() & 
+F.col('occupancy').isNotNull()
+in_range = (F.col('flow') >= 0) & (F.col('speed') >= 0) & (F.col('occupancy') 
+>= 0) & (F.col('occupancy') <= OCC_MAX)
+df = (df.withColumn('is_valid', notnull & in_range & (F.col('read_error') == 
+0))
+        .withColumn('is_suspect', (F.col('speed') == 0) & (F.col('flow') > 
+0)))
+# 3) derived time attributes (ISO weekday: Mon=1..Sun=7)
+df = (df.withColumn('month', F.month('ts')).withColumn('day', 
+F.dayofmonth('ts'))
+        .withColumn('hour', F.hour('ts'))
+        .withColumn('slot', F.hour('ts') * 4 + (F.minute('ts') / 
+15).cast('int'))
+        .withColumn('dow', F.date_format('ts', 'u').cast('int'))
+        .withColumn('is_weekend', F.col('dow') >= 6))
+# 4) metadata join (small table -> broadcast; LEFT so no traffic row is lost)
+meta = spark.read.option('header', True).option('inferSchema', 
+True).csv(RAW_META_PATH)
+meta = meta.withColumn(META_KEY, 
+F.col(META_KEY).cast('string')).dropDuplicates([META_KEY])
+df = df.join(F.broadcast(meta), df.sensor_id == meta[META_KEY], 'left')
+if META_KEY != 'sensor_id':
+    df = df.drop(META_KEY)
+# 5) write: partition by month; sorted inside files so sensor filters can 
+skip row groups
+with timed('write clean parquet'):
+    (df.repartition('month').sortWithinPartitions('sensor_id', 'ts')
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 19 of 80
+       .write.mode('overwrite').partitionBy('month')
+       .option('compression', 'snappy').option('maxRecordsPerFile', 5000000)
+       .parquet(HDFS_CLEAN))
+print('clean layer written to', HDFS_CLEAN)
+If inspect_04_metadata.py  showed that some traffic sensors lack metadata, the LEFT
+join keeps them (their metadata columns are null) and the gap is reported in §22. If the
+metadata has a column also named speed , flow  or ts , rename it before the join to avoid
+ambiguous columns.
+10.4 src/etl/verify_clean.py  (processed-data verification)
+import sys
+sys.path.append('.')
+from pyspark.sql import functions as F
+from config.settings import HDFS_CLEAN, HDFS_RAW24
+from src.common import get_spark
+spark = get_spark('verify_clean'); spark.sparkContext.setLogLevel('WARN')
+c = spark.read.parquet(HDFS_CLEAN); r = spark.read.parquet(HDFS_RAW24)
+c.printSchema()
+print('raw2024 rows :', r.count()); print('clean rows   :', c.count(), '(<= 
+raw: duplicates removed)')
+print('dup (sensor,ts):', c.count() - c.dropDuplicates(['sensor_id', 
+'ts']).count(), '(expect 0)')
+c.agg(F.min('ts'), F.max('ts'), 
+F.countDistinct('sensor_id').alias('sensors')).show(truncate=False)
+c.groupBy('month').agg(F.count('*').alias('rows'), 
+F.avg(F.col('is_valid').cast('int')).alias('valid_share')).orderBy('month').s
+how(12)
+c.select([F.sum(F.col(x).isNull().cast('int')).alias(x) for x in 
+['sensor_id', 'ts', 'flow', 'occupancy', 'speed']]).show()
+Expected: schema equals the contract above; duplicates = 0; min(ts) / max(ts)  inside
+2024; 12 month  partitions. All counts are [RUN & PASTE].
+11. Hadoop HDFS Implementation (pseudo-distributed, single 
+machine)
+11.1 Why HDFS here, and its honest limits
+HDFS splits files into large blocks (default 128 MB), stores them on DataNodes, and keeps
+metadata (file → block map) in the NameNode. Spark creates read tasks per block/row-
+group range, which is how storage layout drives parallelism. On one machine we run
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 20 of 80
+NameNode + DataNode together with replication factor 1: you get the real hdfs://  API,
+block layout, hdfs dfs  tooling and Spark integration, but no fault tolerance, no data-
+locality benefit and no network scale-out. State this in the report and viva.
+YARN is not installed: Spark runs in local mode, which keeps setup small. (Alternative:
+Spark standalone cluster.)
+11.2 Install (Ubuntu / WSL2). Verify current stable versions at hadoop.apache.org
+sudo apt update && sudo apt install -y openjdk-11-jdk ssh wget
+java -version                                   # must print 11.x
+ssh-keygen -t rsa -P '' -f ~/.ssh/id_rsa
+cat ~/.ssh/id_rsa.pub >> ~/.ssh/authorized_keys && chmod 600 
+~/.ssh/authorized_keys
+sudo service ssh start && ssh -o StrictHostKeyChecking=no localhost exit   # 
+must succeed without a password
+wget https://archive.apache.org/dist/hadoop/common/hadoop-3.3.6/hadoop-
+3.3.6.tar.gz
+tar -xzf hadoop-3.3.6.tar.gz && sudo mv hadoop-3.3.6 /opt/hadoop && sudo 
+chown -R $USER /opt/hadoop
+mkdir -p ~/hadoopdata/namenode ~/hadoopdata/datanode
+Append to ~/.bashrc , then source ~/.bashrc :
+export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
+export HADOOP_HOME=/opt/hadoop
+export HADOOP_CONF_DIR=$HADOOP_HOME/etc/hadoop
+export PATH=$PATH:$HADOOP_HOME/bin:$HADOOP_HOME/sbin
+In $HADOOP_HOME/etc/hadoop/hadoop-env.sh  set export
+JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64 .
+11.3 XML configuration
+core-site.xml
+<configuration>
+  <property><name>fs.defaultFS</name><value>hdfs://localhost:9000</value>
+</property>
+  <property><name>hadoop.tmp.dir</name>
+<value>/home/YOUR_USER/hadoopdata/tmp</value></property>
+</configuration>
+hdfs-site.xml
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 21 of 80
+<configuration>
+  <property><name>dfs.replication</name><value>1</value></property>
+  <property><name>dfs.namenode.name.dir</name>
+<value>file:///home/YOUR_USER/hadoopdata/namenode</value></property>
+  <property><name>dfs.datanode.data.dir</name>
+<value>file:///home/YOUR_USER/hadoopdata/datanode</value></property>
+  <property><name>dfs.blocksize</name><value>134217728</value></property>
+</configuration>
+Replace YOUR_USER  with the output of whoami .
+11.4 Start, use, stop
+hdfs namenode -format                 # ONCE only (re-running wipes metadata)
+start-dfs.sh                          # starts NameNode, DataNode, 
+SecondaryNameNode
+jps                                   # expect NameNode, DataNode, 
+SecondaryNameNode
+# Web UI: http://localhost:9870
+hdfs dfs -mkdir -p /gomo/raw2024 /gomo/clean /gomo/dim /gomo/results
+hdfs dfs -put data/raw/metadata.csv /gomo/dim/          # upload a local file
+hdfs dfs -ls -R /gomo                                  # list stored files
+hdfs dfs -du -h -s /gomo/*                             # storage per 
+directory
+hdfs dfs -df -h /                                      # cluster capacity
+hdfs dfsadmin -report                                  # DataNode status
+hdfs fsck /gomo/clean -files -blocks                   # block layout (viva 
+evidence)
+hdfs dfs -cat /gomo/dim/metadata.csv | head -5         # read a file
+hdfs dfs -get /gomo/results/hourly_stats ./reports/     # retrieve results
+hdfs dfs -getmerge /gomo/results/hourly_csv ./reports/hourly.csv   # merge 
+part files (CSV results)
+stop-dfs.sh                                            # stop
+Spark then addresses HDFS with plain URIs ( hdfs://localhost:9000/gomo/clean ). Two
+upload routes: (A) Spark writes straight into HDFS (what the scripts above do, no copy
+step); (B) extract locally with the chunked fallback, then hdfs dfs -put
+data/extracted_2024/traffic_2024.csv /gomo/raw2024_csv/ . Use A; show B in your
+demo to prove you know the command.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 22 of 80
+11.5 Troubleshooting
+12. Apache Spark and PySpark Implementation
+12.1 Install
+python3 -m venv .venv && source .venv/bin/activate
+pip install pyspark==3.5.3 pandas pyarrow pymongo plotly seaborn matplotlib 
+scipy streamlit
+python -c 'import pyspark; print(pyspark.__version__)'
+The pip package bundles Spark and the Hadoop client, so hdfs://  paths work and
+spark-submit  is available. Pin one version for the whole team (verify the latest 3.5.x on
+spark.apache.org; Spark 4.x requires Java 17, so don't mix). MongoDB is written with
+pymongo  from the small result tables rather than the Spark connector, because the data is
+tiny and this avoids jar/version conflicts.
+Symptom Cause / fix
+Connection refused localhost:9000 NameNode not running: start-dfs.sh , check
+~/hadoopdata  permissions and
+$HADOOP_HOME/logs
+ssh: connect to host localhost port
+22
+sudo service ssh start  (WSL does not auto-
+start it)
+Incompatible clusterIDs  after
+reformat
+Delete ~/hadoopdata/datanode/*  then restart
+JAVA_HOME is not set Set it in hadoop-env.sh  as well as .bashrc
+NameNode in safe mode Wait, or hdfs dfsadmin -safemode leave
+Out of disk hdfs dfs -du -h / ; delete stale outputs with
+hdfs dfs -rm -r
+Fallback if HDFS is blocked on your
+machine
+Set paths in settings.py  to local folders
+( file:///... ). Every script still runs;
+document the deviation
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 23 of 80
+12.2 Registering the analytics views src/spark_apps/views.py
+import sys
+sys.path.append('.')
+from config.settings import HDFS_CLEAN
+def load_views(spark):
+    t = spark.read.parquet(HDFS_CLEAN)            # month partitions 
+discovered automatically
+    t.createOrReplaceTempView('traffic')           # all rows, incl. invalid
+    spark.sql('CREATE OR REPLACE TEMP VIEW traffic_valid AS SELECT * FROM 
+traffic WHERE is_valid')
+    return t
+All catalogue queries in §15 use traffic_valid  unless they are explicitly about data
+quality.
+12.3 Core concepts (each tied to this project)
+Concept Explanation Project example
+Architecture One driver (builds the plan,
+schedules tasks, collects
+results) and executors (run
+tasks on partitions, hold
+cached data). Local mode
+runs both in one JVM with
+local[*]  threads
+Your laptop: 1 driver + threads as
+executors
+Lazy evaluation Transformations only build a
+plan; nothing runs until an
+action
+filter / groupBy  do nothing until
+show() / write
+Transformations vs
+actions
+Narrow ( filter , select )
+need no data movement;
+wide ( groupBy , join ,
+window ) need a shuffle.
+Actions ( count , show ,
+collect , write ) trigger
+execution
+GROUP BY hour  = wide; count()  =
+action
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 24 of 80
+12.4 Practical settings for one machine
+Concept Explanation Project example
+DataFrame vs RDD DataFrames carry a schema,
+run through the Catalyst
+optimizer and Tungsten
+engine; RDDs are untyped
+low-level collections with no
+optimizer
+We use DataFrames/SQL only; RDD
+appears only in
+df.rdd.getNumPartitions()
+Spark SQL Same engine as DataFrames;
+SQL text and DataFrame
+code compile to the same
+plan
+traffic_valid  temp view
+Partitioning A DataFrame is split into
+partitions; one task per
+partition
+spark.read.parquet  yields roughly
+one partition per 128 MB
+Shuffle Redistribution of rows by
+key across partitions: disk +
+network, the main cost
+Grouping by sensor_id
+Caching df.cache()  keeps data in
+memory for reuse across
+actions
+Cache the sensor baseline table used
+by many queries; unpersist()
+afterwards
+Optimization Catalyst applies predicate
+pushdown, column pruning,
+partition pruning, join
+strategy (broadcast); AQE
+adjusts shuffle partitions at
+runtime
+explain(True)  evidence in §21
+Setting Guideline
+spark.driver.memory About 50% of RAM (e.g. 6g on 16 GB, 3g on 8 GB).
+Leave memory for the OS and HDFS
+spark.sql.shuffle.partitions Default is 200, too many for local mode. Use about
+2–3 × cores (48 is a sensible start); AQE coalesces
+further
+Output of small results coalesce(1)  is fine for results under a few MB
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 25 of 80
+12.5 Core DataFrame operations (using the clean-layer schema)
+from pyspark.sql import functions as F, Window
+df = load_views(spark)
+df.filter((F.col('month') == 7) & F.col('is_valid')).select('sensor_id', 
+'ts', 'speed').show(5)   # filtering
+df.groupBy('month').agg(F.count('*').alias('n'), F.round(F.avg('speed'), 
+2).alias('avg_speed')).orderBy('month').show()  # aggregation
+w = Window.partitionBy('sensor_id').orderBy('ts')
+df.withColumn('prev_speed', F.lag('speed').over(w)).select('sensor_id', 'ts', 
+'speed', 'prev_speed').show(5)          # window
+spark.sql('SELECT hour, AVG(speed) AS avg_speed FROM traffic_valid GROUP BY 
+hour ORDER BY hour').show(24)             # SQL
+res = spark.sql('SELECT month, AVG(flow) AS avg_flow FROM traffic_valid GROUP 
+BY month')
+res.coalesce(1).write.mode('overwrite').parquet('hdfs://localhost:9000/gomo/r
+esults/monthly_flow')                  # save
+13. Parquet Storage and Optimization
+13.1 CSV vs Parquet
+Setting Guideline
+collect() / toPandas() Only on aggregates (thousands of rows), never on
+the fact table
+Aspect CSV Parquet
+Layout Row-oriented text Columnar binary, row groups + column
+chunks
+Schema None (re-inferred or declared
+each time)
+Embedded and typed
+Size Large (text digits) Typically several times smaller thanks
+to encoding + Snappy/Zstd [measure
+yours in §21]
+Column pruning Must parse every field Reads only referenced columns
+( avg(speed)  touches 1 column)
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 26 of 80
+13.2 Chosen strategy (decide finally after measuring actual size)
+Partition by month  only. 12 partitions of the fact table. A query for July reads one
+folder. Queries on a single month, or month-vs-month, benefit directly.
+Not by sensor. Thousands of sensors × 12 months would create tens of thousands of
+tiny files (the small-files problem: NameNode memory pressure and slow listing).
+Not by day. 366 partitions of a few hundred thousand rows each would be too small.
+year=2024/month=MM  was evaluated: the year  level has a single value, giving no
+pruning benefit, only deeper paths. We partition by month alone.
+Sort within partitions by (sensor_id, ts)  so row-group min/max ranges on
+sensor_id  are tight; sensor-filtered queries (dashboard drill-downs) then skip most
+row groups.
+File size target 128–512 MB. Rule: files_per_month = ceil(month_size_MB / 256) .
+The script's maxRecordsPerFile=5,000,000  is a starting cap; adjust after hdfs dfs -
+du  shows real sizes.
+Compression: Snappy (default, fast). Try zstd  in the benchmark for a smaller
+footprint; report both [measure].
+13.3 Processed directory layout
+/gomo/
+  raw2024/                       stage-1 extracted Parquet (can be deleted 
+after clean layer is verified)
+  clean/month=01 ... month=12/   fact table (part-*.snappy.parquet)
+  dim/metadata.csv               sensor metadata
+  results/
+    sensor_baseline/  hourly_stats/  monthly_stats/  weekday_stats/
+    congestion_labeled_summary/  sensor_congestion_rank/  episodes/
+    correlations/  hotspots/  benchmarks/
+Aspect CSV Parquet
+Predicate
+pushdown
+None Row-group min/max statistics skip
+chunks
+Partition pruning Manual folders month=07  folders skipped by Spark
+Splittability Plain CSV yes, gzip no Yes
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 27 of 80
+13.4 Verify pruning and file health
+hdfs dfs -ls -R /gomo/clean | grep parquet | awk '{print $5, $8}' | sort -n | 
+head   # smallest files: any tiny ones?
+hdfs dfs -count /gomo/clean                                                    
+# dirs, files, bytes
+t = spark.read.parquet(HDFS_CLEAN)
+t.filter('month = 7').select('sensor_id', 'speed').explain(True)
+# Look for: PartitionFilters: [isnotnull(month), (month = 7)]  and  
+ReadSchema containing only sensor_id, speed
+Capture this plan as screenshot evidence for §21/§25.
+14. MongoDB Implementation
+14.1 Purpose (and what it must NOT do)
+MongoDB holds small, pre-aggregated analytical documents (thousands to a few
+hundred thousand) plus sensor metadata. It is never loaded with the 2024 raw rows. It
+adds three things Spark does not give cheaply: millisecond filtered lookups for the
+dashboard, a nested document model (a sensor profile containing 24 hourly entries), and
+a second aggregation engine whose results we cross-check against Spark (§22).
+Collection Document (one
+per…)
+Fields
+sensors_meta sensor _id =sensor_id, all metadata
+attributes; if coordinates exist:
+location  as GeoJSON
+{type:'Point', coordinates:[lon,
+lat]}
+sensor_profiles sensor _id , n_valid , avg_speed ,
+ref_speed , occ_crit , cong_pct ,
+hourly : array of 24 {hour, n,
+avg_speed, avg_flow, cong_pct}
+hourly_stats month × day_type
+× hour
+month , day_type
+('weekday'/'weekend'), hour , n ,
+sum_speed , sum_flow , sum_occ ,
+n_moderate , n_heavy
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 28 of 80
+Design rule: store additive measures ( n , sum_* ) rather than only averages. Averages of
+averages are wrong when group sizes differ; sums and counts let any later $group
+recompute an exact weighted average, which is what makes the Mongo-vs-Spark
+comparison exact.
+14.2 Install and load
+docker run -d --name gomo-mongo -p 27017:27017 -v gomo_mongo:/data/db mongo:7  
+# or the native MongoDB Community installer
+pip install pymongo
+src/mongo/export_to_mongo.py  (reads the Spark result tables built in §16, never the fact
+table):
+import sys, json
+sys.path.append('.')
+from pymongo import MongoClient
+from pyspark.sql import functions as F
+from config.settings import HDFS_CONG, HDFS_RESULTS, RAW_META_PATH, META_KEY
+from src.common import get_spark
+spark = get_spark('export_mongo'); spark.sparkContext.setLogLevel('WARN')
+db = MongoClient('mongodb://localhost:27017')['gomo_db']
+c = spark.read.parquet(HDFS_CONG)                  # labeled rows (built in 
+section 16)
+c.createOrReplaceTempView('cong')
+def push(name, sdf, limit=500_000):
+    n = sdf.count()
+    assert n <= limit, f'{name}: {n} rows is too large for MongoDB; aggregate 
+more'
+    docs = [json.loads(s) for s in sdf.toJSON().collect()]    # handles 
+nested structs
+    db[name].drop()
+    if docs: db[name].insert_many(docs)
+Collection Document (one
+per…)
+Fields
+monthly_stats month month , n , sum_speed , sum_flow ,
+sum_occ , n_moderate , n_heavy ,
+avg_speed , avg_flow
+sensor_month_congestion sensor × month sensor_id , month , n , n_moderate ,
+n_heavy , avg_speed
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 29 of 80
+    print(f'{name}: {len(docs)} documents')
+LEVELS = "SUM(CASE WHEN level='moderate' THEN 1 ELSE 0 END) AS n_moderate, 
+SUM(CASE WHEN level='heavy' THEN 1 ELSE 0 END) AS n_heavy"
+push('hourly_stats', spark.sql(f"""SELECT month, CASE WHEN is_weekend THEN 
+'weekend' ELSE 'weekday' END AS day_type, hour,
+    COUNT(*) AS n, SUM(speed) AS sum_speed, SUM(flow) AS sum_flow, 
+SUM(occupancy) AS sum_occ, {LEVELS}
+    FROM cong GROUP BY month, is_weekend, hour"""))
+push('monthly_stats', spark.sql(f"""SELECT month, COUNT(*) AS n, SUM(speed) 
+AS sum_speed, SUM(flow) AS sum_flow,
+    SUM(occupancy) AS sum_occ, AVG(speed) AS avg_speed, AVG(flow) AS 
+avg_flow, {LEVELS} FROM cong GROUP BY month"""))
+push('sensor_month_congestion', spark.sql(f"""SELECT sensor_id, month, 
+COUNT(*) AS n, AVG(speed) AS avg_speed, {LEVELS}
+    FROM cong GROUP BY sensor_id, month"""))
+hourly = spark.sql("""SELECT sensor_id, hour, COUNT(*) AS n, AVG(speed) AS 
+avg_speed, AVG(flow) AS avg_flow,
+    AVG(CASE WHEN level IN ('moderate','heavy') THEN 1.0 ELSE 0.0 END) AS 
+cong_pct FROM cong GROUP BY sensor_id, hour""")
+hourly.createOrReplaceTempView('sensor_hour')
+push('sensor_profiles', spark.sql("""SELECT sensor_id AS _id, COUNT(*) AS 
+hours_present, AVG(avg_speed) AS avg_speed,
+    collect_list(named_struct('hour', hour, 'n', n, 'avg_speed', avg_speed, 
+'avg_flow', avg_flow, 'cong_pct', cong_pct)) AS hourly
+    FROM sensor_hour GROUP BY sensor_id"""))
+meta = spark.read.option('header', True).option('inferSchema', 
+True).csv(RAW_META_PATH).withColumnRenamed(META_KEY, '_id')
+push('sensors_meta', meta)
+db.hourly_stats.create_index([('month', 1), ('day_type', 1), ('hour', 1)])
+db.sensor_month_congestion.create_index([('sensor_id', 1), ('month', 1)])
+Add HDFS_CONG = f'{HDFS_URI}/gomo/congestion'  to config/settings.py  (see §16).
+Hourly cong_pct  in sensor_profiles  is a fraction 0–1.
+14.3 Aggregation pipelines (mongosh; each has a Spark SQL twin in §22)
+M1: top 10 congested sensors in July ( $match , $project , $sort , $limit )
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 30 of 80
+db.sensor_month_congestion.aggregate([
+  {$match: {month: 7, n: {$gte: 1000}}},
+  {$project: {sensor_id: 1, cong_pct: {$multiply: [{$divide: [{$add: 
+['$n_moderate', '$n_heavy']}, '$n']}, 100]}}},
+  {$sort: {cong_pct: -1}}, {$limit: 10}])
+M2: exact hourly average speed, summer months ( $group  on additive fields)
+db.hourly_stats.aggregate([
+  {$match: {month: {$in: [6, 7, 8]}}},
+  {$group: {_id: '$hour', n: {$sum: '$n'}, s: {$sum: '$sum_speed'}}},
+  {$project: {_id: 0, hour: '$_id', avg_speed: {$divide: ['$s', '$n']}}},
+  {$sort: {hour: 1}}])
+M3: each sensor's slowest hour ( $unwind  of the embedded hourly  array)
+db.sensor_profiles.aggregate([
+  {$unwind: '$hourly'},
+  {$sort: {_id: 1, 'hourly.avg_speed': 1}},
+  {$group: {_id: '$_id', slowest_hour: {$first: '$hourly.hour'}, speed_then: 
+{$first: '$hourly.avg_speed'}}},
+  {$limit: 10}])
+M4: congestion by region via $lookup  (replace REGION_FIELD  with a real metadata
+column after inspection; skip if none exists)
+db.sensor_month_congestion.aggregate([
+  {$match: {month: 7}},
+  {$lookup: {from: 'sensors_meta', localField: 'sensor_id', foreignField: 
+'_id', as: 'meta'}},
+  {$unwind: '$meta'},
+  {$group: {_id: '$meta.REGION_FIELD', sensors: {$sum: 1}, heavy: {$sum: 
+'$n_heavy'}, n: {$sum: '$n'}}},
+  {$project: {sensors: 1, heavy_pct: {$multiply: [{$divide: ['$heavy', 
+'$n']}, 100]}}},
+  {$sort: {heavy_pct: -1}}])
+M5: weekday vs weekend
+db.hourly_stats.aggregate([
+  {$group: {_id: '$day_type', n: {$sum: '$n'}, s: {$sum: '$sum_speed'}, f: 
+{$sum: '$sum_flow'}}},
+  {$project: {avg_speed: {$divide: ['$s', '$n']}, avg_flow: {$divide: ['$f', 
+'$n']}}}])
+M6: month-over-month change (needs MongoDB 5.0+)
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 31 of 80
+db.monthly_stats.aggregate([
+  {$setWindowFields: {sortBy: {month: 1}, output: {prev: {$shift: {output: 
+'$avg_speed', by: -1}}}}},
+  {$project: {month: 1, avg_speed: 1, change: {$subtract: ['$avg_speed', 
+'$prev']}}}])
+How Mongo complements Spark. Spark: heavy, scan-based, once per analysis run
+(minutes). Mongo: tiny, indexed, interactive (milliseconds), nested documents, geo
+queries ( 2dsphere ) if coordinates exist. Together they model a batch layer plus a serving
+layer.
+15. Analytical Query Catalogue
+15.1 Conventions and how to run
+Views: traffic  (all rows) and traffic_valid  ( is_valid ). Congestion queries also
+use the view congestion  (built in §16; run build_congestion.py  before groups C,
+B09, D and E-related queries).
+Each query is a file queries/sql/<ID>.sql . The harness runs it, prints the output,
+saves reports/query_outputs/<ID>.csv , and appends the runtime to
+reports/query_outputs/timings.csv . Those files are your 'actual execution
+output'; nothing in this guide is a pre-filled result.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 32 of 80
+# src/spark_apps/run_query.py  -- usage: python src/spark_apps/run_query.py 
+queries/sql/A01.sql queries/sql/A02.sql
+import sys, os, time, pathlib
+sys.path.append('.')
+from src.common import get_spark
+from src.spark_apps.views import load_views
+spark = get_spark('queries'); spark.sparkContext.setLogLevel('WARN'); 
+load_views(spark)
+os.makedirs('reports/query_outputs', exist_ok=True)
+for f in sys.argv[1:]:
+    name = pathlib.Path(f).stem
+    sql = open(f).read()
+    t0 = time.perf_counter()
+    pdf = spark.sql(sql).limit(1000).toPandas()
+    dt = time.perf_counter() - t0
+    print(f'\n=== {name} ({dt:.2f}s, {len(pdf)} rows) ==='); 
+print(pdf.head(30).to_string(index=False))
+    pdf.to_csv(f'reports/query_outputs/{name}.csv', index=False)
+    open('reports/query_outputs/timings.csv', 'a').write(f'{name},
+{dt:.3f}\n')
+Evidence block to copy under every query in your final report (this is what scores
+Execution, Result Analysis and Documentation):
+15.A Basic analytical queries (Objective O1, O6)
+A01 Total records in 2024. Q: how large is the analysed dataset and how much of it is
+usable? Output: 1 row total_rows, valid_rows, valid_pct . Look for: valid share close
+to 100% or a notable loss.
+Field Content
+Actual output Paste the table/screenshot from the harness [RUN
+& PASTE]
+Interpretation 2–4 sentences: what the numbers say, in traffic
+terms
+Modified query + new output Run the 'Modified' variant below; state what
+changed and why
+Observation One insight or caveat (e.g. data-quality effect)
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 33 of 80
+SELECT COUNT(*) AS total_rows, SUM(CAST(is_valid AS INT)) AS valid_rows,
+       ROUND(100 * AVG(CAST(is_valid AS INT)), 2) AS valid_pct
+FROM traffic;
+Modified: add , is_interpolated  to SELECT and GROUP BY is_interpolated  to see
+how much of the data is interpolated.
+A02 Unique sensors. Q: how many sensors report in 2024?
+SELECT COUNT(DISTINCT sensor_id) AS sensors FROM traffic;
+Modified: count only sensors with at least 2,000 valid rows ( SELECT COUNT(*) FROM
+(SELECT sensor_id FROM traffic_valid GROUP BY sensor_id HAVING COUNT(*) >=
+2000) ).
+A03 Average speed. Q: what is the typical speed?
+SELECT ROUND(AVG(speed), 2) AS avg_speed FROM traffic_valid;
+Modified: add WHERE flow > 0 . Look for: how much the mean changes once empty-road
+readings are excluded.
+A04 Max/min speed and tails. Q: are there implausible extremes?
+SELECT MIN(speed) AS min_speed, MAX(speed) AS max_speed,
+       percentile_approx(speed, array(0.01, 0.5, 0.99), 10000) AS p01_p50_p99
+FROM traffic_valid;
+Modified: GROUP BY month . Look for: a max far above P99 signals outliers to document.
+A05 Average traffic intensity.
+SELECT ROUND(AVG(flow), 2) AS avg_flow, ROUND(STDDEV(flow), 2) AS sd_flow 
+FROM traffic_valid;
+Modified: restrict to hour BETWEEN 7 AND 9  (assumed morning window; replace using
+B02).
+A06 Average occupancy.
+SELECT ROUND(AVG(occupancy), 3) AS avg_occ, MAX(occupancy) AS max_occ FROM 
+traffic_valid;
+Modified: GROUP BY is_weekend .
+A07 Records per month. Q: is data coverage even through the year?
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 34 of 80
+SELECT month, COUNT(*) AS n, SUM(CAST(is_valid AS INT)) AS valid_n FROM 
+traffic GROUP BY month ORDER BY month;
+Modified: divide n  by the number of sensors times days times 96 to get coverage. Look
+for: months with unexpectedly low counts (outages).
+A08 Records per sensor and coverage. Maximum readings per sensor in 2024 = 96 × 366
+= 35,136 [VERIFIED arithmetic].
+SELECT sensor_id, COUNT(*) AS n, ROUND(100.0 * COUNT(*) / 35136, 2) AS 
+coverage_pct
+FROM traffic GROUP BY sensor_id ORDER BY n ASC LIMIT 20;
+Modified: ORDER BY n DESC , or HAVING coverage_pct < 90  to list problem sensors.
+A09 Sensor-wise average speed.
+SELECT sensor_id, COUNT(*) AS n, ROUND(AVG(speed), 2) AS avg_speed
+FROM traffic_valid GROUP BY sensor_id HAVING COUNT(*) >= 2000 ORDER BY 
+avg_speed ASC LIMIT 20;
+Modified: remove the HAVING and observe low-count sensors polluting the ranking.
+A10 Monthly traffic intensity.
+SELECT month, ROUND(AVG(flow), 2) AS avg_flow, SUM(flow) AS total_flow FROM 
+traffic_valid GROUP BY month ORDER BY month;
+Modified: add ROUND(AVG(speed),2)  to compare flow and speed by month. Note:
+total_flow  depends on how many sensors reported, so avg_flow  is the fairer
+comparison.
+15.B Temporal traffic analysis (Objectives O3, O5)
+B01 Hourly distribution. Q: how do flow, speed and occupancy change over the day? Plot:
+line chart, 3 y-axes or 3 panels (§18).
+SELECT hour, COUNT(*) AS n, ROUND(AVG(flow), 2) AS avg_flow, 
+ROUND(AVG(speed), 2) AS avg_speed, ROUND(AVG(occupancy), 3) AS avg_occ
+FROM traffic_valid GROUP BY hour ORDER BY hour;
+Modified: group by slot  (0–95) for 15-minute resolution.
+B02 Peak hours (highest intensity).
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 35 of 80
+SELECT hour, ROUND(AVG(flow), 2) AS avg_flow FROM traffic_valid GROUP BY hour 
+ORDER BY avg_flow DESC LIMIT 3;
+Modified: rank by AVG(occupancy)  or by lowest AVG(speed) ; do the three rankings
+agree? Use the result to set the peak windows for B07.
+B03 Lowest-traffic hours. Same as B02 with ORDER BY avg_flow ASC LIMIT 3 .
+B04 Weekday pattern.
+SELECT dow, CASE dow WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' 
+WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' ELSE 'Sun' END AS 
+day_name,
+       ROUND(AVG(flow), 2) AS avg_flow, ROUND(AVG(speed), 2) AS avg_speed
+FROM traffic_valid GROUP BY dow ORDER BY dow;
+Modified: add hour  to the GROUP BY for a day-by-hour heat-map table.
+B05 Weekday vs weekend by hour (conditional aggregation).
+SELECT hour,
+  ROUND(AVG(CASE WHEN NOT is_weekend THEN flow END), 2)  AS wkday_flow,
+  ROUND(AVG(CASE WHEN is_weekend THEN flow END), 2)      AS wkend_flow,
+  ROUND(AVG(CASE WHEN NOT is_weekend THEN speed END), 2) AS wkday_speed,
+  ROUND(AVG(CASE WHEN is_weekend THEN speed END), 2)     AS wkend_speed
+FROM traffic_valid GROUP BY hour ORDER BY hour;
+Modified: add AND month = 7  inside a WHERE to see whether the weekend gap changes
+in one month.
+B06 Monthly variation with dispersion.
+SELECT month, ROUND(AVG(flow), 2) AS avg_flow, ROUND(STDDEV(flow), 2) AS 
+sd_flow, ROUND(AVG(speed), 2) AS avg_speed
+FROM traffic_valid GROUP BY month ORDER BY month;
+Modified: percentile_approx(flow, 0.5)  as median next to the mean; large mean–
+median gaps mean skew.
+B07 Morning vs evening peak. The hour windows below are placeholders: replace them
+with the windows you observe in B01/B02.
+SELECT CASE WHEN hour BETWEEN 7 AND 9 THEN 'AM peak' WHEN hour BETWEEN 16 AND 
+19 THEN 'PM peak' ELSE 'Off-peak' END AS period,
+       is_weekend, ROUND(AVG(flow), 2) AS avg_flow, ROUND(AVG(speed), 2) AS 
+avg_speed, ROUND(AVG(occupancy), 3) AS avg_occ
+FROM traffic_valid GROUP BY 1, 2 ORDER BY 1, 2;
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 36 of 80
+Modified: widen the windows by one hour and note the sensitivity of the AM/PM
+comparison.
+B08 Time-interval bands. Bands are descriptive labels for grouping; change them freely.
+SELECT CASE WHEN hour < 6 THEN '1 Night 00-05' WHEN hour < 10 THEN '2 Morning 
+06-09' WHEN hour < 16 THEN '3 Midday 10-15'
+            WHEN hour < 20 THEN '4 Evening 16-19' ELSE '5 Late 20-23' END AS 
+band,
+       COUNT(*) AS n, ROUND(AVG(flow), 2) AS avg_flow, ROUND(AVG(speed), 2) 
+AS avg_speed
+FROM traffic_valid GROUP BY 1 ORDER BY 1;
+B09 Recurring congestion pattern (weekday × hour). Needs the congestion  view from
+§16. Plot as a heat map.
+SELECT dow, hour, COUNT(*) AS n,
+       ROUND(100 * AVG(CASE WHEN level IN ('moderate', 'heavy') THEN 1.0 ELSE 
+0.0 END), 2) AS pct_congested
+FROM congestion WHERE level IN ('normal', 'moderate', 'heavy') GROUP BY dow, 
+hour ORDER BY dow, hour;
+Modified: replace the condition with level = 'heavy'  and compare the heat maps.
+B10 Within-year (seasonal) variation. With one year of data this is within-year variation
+by quarter; it cannot separate weather from holidays or roadworks. Which months form
+'seasons' depends on the city's climate, which we deliberately do not assume.
+SELECT CEIL(month / 3) AS quarter, ROUND(AVG(flow), 2) AS avg_flow, 
+ROUND(AVG(speed), 2) AS avg_speed, COUNT(*) AS n
+FROM traffic_valid GROUP BY 1 ORDER BY 1;
+Modified: group by month  and mark visible dips (e.g. a holiday-month drop in flow) as an
+observation.
+15.C Congestion identification and analysis (Objectives O3, O4)
+Prerequisite: §16 defines the classification and the script build_congestion.py  that
+creates these views: congestion  (labeled rows: sensor_id, ts, month, day, hour,
+slot, dow, is_weekend, flow, occupancy, speed, speed_ratio, level,
+is_interpolated ), cong_eval  (the same rows restricted to level IN
+('normal','moderate','heavy') , i.e. readings where congestion can actually be judged),
+sensor_baseline  ( sensor_id, ref_speed, occ_crit, n_base ) and episodes .
+'Congested' below always means level IN ('moderate','heavy') .
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 37 of 80
+C01 High-congestion records. Q: which individual readings are heavy congestion, and how
+many are there?
+SELECT sensor_id, ts, speed, ROUND(speed_ratio, 3) AS speed_ratio, occupancy, 
+flow
+FROM congestion WHERE level = 'heavy' ORDER BY speed_ratio ASC LIMIT 50;
+Modified: SELECT level, COUNT(*) FROM congestion GROUP BY level  to see the whole
+label distribution including no_traffic  and unknown .
+C02 Congestion level by hour.
+SELECT hour, COUNT(*) AS n,
+  ROUND(100 * AVG(CASE WHEN level = 'moderate' THEN 1.0 ELSE 0.0 END), 2) AS 
+pct_moderate,
+  ROUND(100 * AVG(CASE WHEN level = 'heavy' THEN 1.0 ELSE 0.0 END), 2)    AS 
+pct_heavy
+FROM cong_eval GROUP BY hour ORDER BY hour;
+Modified: add is_weekend  to GROUP BY. Look for: do congestion peaks line up with the
+flow peaks found in B02?
+C03 Most congested sensors.
+SELECT sensor_id, COUNT(*) AS n_eval,
+  ROUND(100 * AVG(CASE WHEN level IN ('moderate', 'heavy') THEN 1.0 ELSE 0.0 
+END), 2) AS pct_congested,
+  ROUND(100 * AVG(CASE WHEN level = 'heavy' THEN 1.0 ELSE 0.0 END), 2) AS 
+pct_heavy
+FROM cong_eval GROUP BY sensor_id HAVING COUNT(*) >= 2000 ORDER BY 
+pct_congested DESC LIMIT 20;
+Modified: rank by pct_heavy  instead and compare the two top-20 lists.
+C04 Sensors with consistently low speeds (CTE + subquery). A sensor is flagged if its
+median speed is at or below the 10th percentile of all sensors' medians. Caution: a low
+absolute speed can mean a slow road, not congestion; read together with C03.
+WITH s AS (SELECT sensor_id, percentile_approx(speed, 0.5, 10000) AS 
+med_speed, COUNT(*) AS n
+           FROM traffic_valid WHERE flow > 0 GROUP BY sensor_id HAVING 
+COUNT(*) >= 2000),
+     q AS (SELECT percentile_approx(med_speed, 0.10) AS p10 FROM s)
+SELECT s.sensor_id, s.med_speed, s.n FROM s CROSS JOIN q WHERE s.med_speed <= 
+q.p10 ORDER BY s.med_speed;
+Modified: change 0.10 to 0.05 and see how many sensors remain.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 38 of 80
+C05 Congestion across months.
+SELECT month, COUNT(*) AS n, ROUND(100 * AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END), 2) AS pct_congested,
+       ROUND(100 * AVG(CASE WHEN level = 'heavy' THEN 1.0 ELSE 0.0 END), 2) 
+AS pct_heavy
+FROM cong_eval GROUP BY month ORDER BY month;
+Modified: WHERE is_interpolated = 0  (see F13 for the data-quality angle).
+C06 Weekday vs weekend congestion.
+SELECT is_weekend, COUNT(*) AS n, ROUND(100 * AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END), 2) AS pct_congested
+FROM cong_eval GROUP BY is_weekend;
+Modified: add hour  to GROUP BY.
+C07 Recurring congestion periods (sensor × hour, weekdays). Share of weekdays on
+which a sensor-hour contains at least one congested reading. 'Recurring' is a ranking here
+(highest pct_days ); the 50-day minimum merely avoids tiny samples.
+WITH d AS (SELECT sensor_id, hour, month, day,
+                  MAX(CASE WHEN level IN ('moderate','heavy') THEN 1 ELSE 0 
+END) AS cong_day
+           FROM cong_eval WHERE NOT is_weekend GROUP BY sensor_id, hour, 
+month, day)
+SELECT sensor_id, hour, COUNT(*) AS days_observed, SUM(cong_day) AS 
+days_congested, ROUND(100 * AVG(cong_day), 1) AS pct_days
+FROM d GROUP BY sensor_id, hour HAVING COUNT(*) >= 50 ORDER BY pct_days DESC 
+LIMIT 30;
+Modified: WHERE is_weekend  for weekends.
+C08 Rank sensors by congestion frequency (window functions).
+WITH f AS (SELECT sensor_id, COUNT(*) AS n, AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END) AS frac
+           FROM cong_eval GROUP BY sensor_id HAVING COUNT(*) >= 2000)
+SELECT sensor_id, ROUND(100 * frac, 2) AS pct_congested, RANK() OVER (ORDER 
+BY frac DESC) AS rnk
+FROM f ORDER BY rnk LIMIT 25;
+Modified: round frac  to one decimal inside the CTE to create ties, and compare RANK
+with DENSE_RANK  (F08).
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 39 of 80
+C09 Congestion episodes: frequency and duration. The episodes  view is built from
+consecutive 15-minute congested readings with no timestamp gap (§16.5); episode
+duration = slots × 15 min.
+SELECT sensor_id, COUNT(*) AS n_episodes, ROUND(AVG(duration_min), 1) AS 
+avg_min, MAX(duration_min) AS max_min
+FROM episodes GROUP BY sensor_id HAVING COUNT(*) >= 10 ORDER BY n_episodes 
+DESC LIMIT 20;
+Modified: SELECT duration_min, COUNT(*) FROM episodes GROUP BY duration_min
+ORDER BY duration_min  (duration histogram). Limitation: invalid or missing readings
+break an episode, so durations are lower bounds.
+C10 Intensity vs congestion level. Q: at what traffic volumes does congestion occur?
+SELECT level, COUNT(*) AS n, ROUND(AVG(flow), 2) AS avg_flow, 
+ROUND(AVG(occupancy), 3) AS avg_occ, ROUND(AVG(speed), 2) AS avg_speed
+FROM congestion GROUP BY level ORDER BY avg_flow DESC;
+Modified: bucket flow with CASE WHEN flow < 10 THEN 'a' ...  after checking the flow
+percentiles in E01, then compute pct_congested  per bucket. Expect congestion at high
+occupancy, not necessarily at the highest flow (flow drops once traffic breaks down);
+verify on your data.
+15.D Geographical traffic analysis (Objective O4)
+Applies only if inspect_04_metadata.py  shows latitude/longitude columns; set
+META_LAT , META_LON  in settings.py . The sensors  view then exposes sensor_id,
+lat, lon  plus the other metadata. No coordinate or road name is ever invented. Hotspots
+are found by grid aggregation and ranking, not spatial clustering algorithms (none are
+used in this project).
+D01 Sensor location map.
+SELECT sensor_id, lat, lon FROM sensors WHERE lat IS NOT NULL AND lon IS NOT 
+NULL;
+Plot with Plotly (§19). Modified: join sensor_baseline  to size markers by ref_speed .
+D02 Congestion hotspots (top 5% of sensors by congestion frequency). 5% is a
+presentation parameter you can change.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 40 of 80
+WITH s AS (SELECT sensor_id, COUNT(*) AS n, AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END) AS cong_frac,
+                  AVG(CASE WHEN level = 'heavy' THEN 1.0 ELSE 0.0 END) AS 
+heavy_frac
+           FROM cong_eval GROUP BY sensor_id HAVING COUNT(*) >= 2000),
+     r AS (SELECT *, PERCENT_RANK() OVER (ORDER BY cong_frac) AS pr FROM s)
+SELECT r.sensor_id, ROUND(100 * cong_frac, 2) AS pct_congested, ROUND(100 * 
+heavy_frac, 2) AS pct_heavy, m.lat, m.lon
+FROM r JOIN sensors m ON r.sensor_id = m.sensor_id WHERE pr >= 0.95 ORDER BY 
+cong_frac DESC;
+Modified: change 0.95 to 0.90.
+D03 Geographical distribution on a grid (0.01° of latitude is about 1.1 km [VERIFIED: 1° ≈
+111 km]; longitude cells are narrower at higher latitudes).
+SELECT ROUND(m.lat, 2) AS lat_cell, ROUND(m.lon, 2) AS lon_cell, 
+COUNT(DISTINCT c.sensor_id) AS sensors, COUNT(*) AS n,
+       ROUND(100 * AVG(CASE WHEN c.level IN ('moderate','heavy') THEN 1.0 
+ELSE 0.0 END), 2) AS pct_congested
+FROM cong_eval c JOIN sensors m ON c.sensor_id = m.sensor_id
+GROUP BY 1, 2 HAVING COUNT(DISTINCT c.sensor_id) >= 3 ORDER BY pct_congested 
+DESC;
+Modified: ROUND(..., 1)  for coarser cells (about 11 km).
+D04 Sensor ranking within each grid cell ( ROW_NUMBER  partitioned by cell).
+WITH s AS (SELECT c.sensor_id, ROUND(m.lat, 2) AS lat_cell, ROUND(m.lon, 2) 
+AS lon_cell,
+                  AVG(CASE WHEN c.level IN ('moderate','heavy') THEN 1.0 ELSE 
+0.0 END) AS frac
+           FROM cong_eval c JOIN sensors m ON c.sensor_id = m.sensor_id GROUP 
+BY c.sensor_id, 2, 3)
+SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY lat_cell, lon_cell 
+ORDER BY frac DESC) AS rn FROM s) WHERE rn <= 3;
+D05 Comparison across regions. Use a categorical metadata column that really exists (a
+district, road type, etc.); replace REGION_COL . If none exists, use the grid cells of D03 as
+'regions'.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 41 of 80
+SELECT m.REGION_COL AS region, COUNT(DISTINCT c.sensor_id) AS sensors, 
+ROUND(AVG(c.speed), 2) AS avg_speed,
+       ROUND(100 * AVG(CASE WHEN c.level IN ('moderate','heavy') THEN 1.0 
+ELSE 0.0 END), 2) AS pct_congested
+FROM cong_eval c JOIN sensors m ON c.sensor_id = m.sensor_id GROUP BY 
+m.REGION_COL ORDER BY pct_congested DESC;
+D06 Geographical visualization: code in §19.
+15.E Statistical and correlation analysis (Objective O6)
+E01 Descriptive statistics (mean, SD, min, percentiles, max) for speed, flow and
+occupancy; speed is evaluated only where flow > 0 because speed is undefined on an
+empty road.
+SELECT 'speed' AS variable, ROUND(AVG(speed), 3) AS mean, 
+ROUND(STDDEV(speed), 3) AS sd, MIN(speed) AS min,
+       percentile_approx(speed, array(0.05, 0.25, 0.5, 0.75, 0.95), 10000) AS 
+pcts, MAX(speed) AS max FROM traffic_valid WHERE flow > 0
+UNION ALL
+SELECT 'flow', ROUND(AVG(flow), 3), ROUND(STDDEV(flow), 3), MIN(flow), 
+percentile_approx(flow, array(0.05, 0.25, 0.5, 0.75, 0.95), 10000), MAX(flow) 
+FROM traffic_valid
+UNION ALL
+SELECT 'occupancy', ROUND(AVG(occupancy), 3), ROUND(STDDEV(occupancy), 3), 
+MIN(occupancy), percentile_approx(occupancy, array(0.05, 0.25, 0.5, 0.75, 
+0.95), 10000), MAX(occupancy) FROM traffic_valid;
+Modified: add WHERE is_weekend  to each branch. Look for: mean vs median gaps (skew),
+max far above P95 (outliers).
+E02 Pearson correlations (pooled).
+SELECT ROUND(corr(flow, speed), 4) AS r_flow_speed, ROUND(corr(occupancy, 
+speed), 4) AS r_occ_speed,
+       ROUND(corr(flow, occupancy), 4) AS r_flow_occ, COUNT(*) AS n
+FROM traffic_valid WHERE flow > 0;
+Modified (Spearman, rank-based, robust to outliers): correlate PERCENT_RANK() OVER
+(ORDER BY speed)  with the same rank of flow  using corr(...) ; run it on WHERE
+rand(42) < 0.05  to limit the global sort, and state the sample fraction.
+E03 Within-sensor correlations. Pooled correlation can be driven by differences between
+sensors. This computes one correlation per sensor and summarises the distribution.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 42 of 80
+WITH c AS (SELECT sensor_id, corr(occupancy, speed) AS r_occ_speed, 
+corr(flow, speed) AS r_flow_speed
+           FROM traffic_valid WHERE flow > 0 GROUP BY sensor_id HAVING 
+COUNT(*) >= 2000)
+SELECT percentile_approx(r_occ_speed, array(0.1, 0.5, 0.9)) AS 
+occ_speed_p10_p50_p90,
+       percentile_approx(r_flow_speed, array(0.1, 0.5, 0.9)) AS 
+flow_speed_p10_p50_p90 FROM c;
+E04 Hour of day vs traffic conditions: variance explained (eta²). Fraction of total speed
+variance explained by the hour of day (between-hour SS divided by total SS; exact, no
+sampling).
+WITH h AS (SELECT hour, COUNT(*) AS n, AVG(speed) AS m, VAR_POP(speed) AS v 
+FROM traffic_valid WHERE flow > 0 GROUP BY hour),
+     g AS (SELECT SUM(n * m) / SUM(n) AS gm FROM h)
+SELECT ROUND(SUM(n * POW(m - gm, 2)) / (SUM(n * POW(m - gm, 2)) + SUM(n * 
+v)), 4) AS eta_squared_speed_by_hour FROM h CROSS JOIN g;
+Modified: group by dow  instead of hour  and compare.
+E05 Weekday vs weekend behaviour.
+SELECT is_weekend, COUNT(*) AS n, ROUND(AVG(speed), 2) AS mean_speed, 
+percentile_approx(speed, 0.5) AS median_speed, ROUND(STDDEV(speed), 2) AS 
+sd_speed,
+       ROUND(AVG(flow), 2) AS mean_flow, percentile_approx(flow, 0.5) AS 
+median_flow
+FROM traffic_valid WHERE flow > 0 GROUP BY is_weekend;
+E06 Distribution analysis (histograms). Bin width 5 is a plotting choice; adjust to the unit
+and range from E01.
+SELECT FLOOR(speed / 5) * 5 AS speed_bin, COUNT(*) AS n FROM traffic_valid 
+WHERE flow > 0 GROUP BY 1 ORDER BY 1;
+Repeat with flow  and occupancy  (bin widths chosen from their percentiles). Modified:
+plot on a log y-axis to see the tails.
+E07 Shape: skewness and kurtosis.
+SELECT ROUND(skewness(speed), 3) AS skew_speed, ROUND(kurtosis(speed), 3) AS 
+kurt_speed, ROUND(skewness(flow), 3) AS skew_flow, ROUND(skewness(occupancy), 
+3) AS skew_occ
+FROM traffic_valid WHERE flow > 0;
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 43 of 80
+What each statistic tells you, and its limits
+Correlation does not imply causation; readings from one sensor are autocorrelated in
+time, so naive significance tests would overstate certainty. We therefore report effect
+sizes and distributions, not p-values.
+15.F Advanced Spark SQL operations
+F01 GROUP BY + HAVING + CTE: sensors slower than the network average.
+WITH net AS (SELECT AVG(speed) AS a FROM traffic_valid WHERE flow > 0)
+SELECT sensor_id, ROUND(AVG(speed), 2) AS avg_speed, COUNT(*) AS n FROM 
+traffic_valid CROSS JOIN net
+WHERE flow > 0 GROUP BY sensor_id, net.a HAVING COUNT(*) >= 2000 AND 
+AVG(speed) < net.a ORDER BY avg_speed LIMIT 20;
+F02 Multiple-column aggregation:
+SELECT month, is_weekend, hour, COUNT(*) AS n, ROUND(AVG(speed), 2) AS 
+avg_speed, ROUND(AVG(flow), 2) AS avg_flow
+FROM traffic_valid GROUP BY month, is_weekend, hour ORDER BY month, 
+is_weekend, hour;
+Statistic Meaning Limitation
+Mean Central level Pulled by outliers and by many
+empty-road readings
+Median /
+percentiles
+Robust centre and tails (P95 =
+level exceeded by 5% of
+readings)
+percentile_approx  is
+approximate (error bound set by
+the accuracy argument)
+SD Spread around the mean Misleading for skewed data
+Skewness/kurtosis Asymmetry/heavy tails Sensitive to outliers
+Pearson r Linear association, −1..1 Traffic flow–speed relationships
+are non-linear and non-monotonic
+across regimes, so r can be near
+zero despite strong dependence
+Spearman ρ Monotonic association Still silent about causation
+eta² Share of variance associated
+with a grouping
+Descriptive only
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 44 of 80
+F03 Conditional aggregation + CASE WHEN: monthly share of readings in each speed-
+to-reference band.
+SELECT month,
+  ROUND(100 * AVG(CASE WHEN speed_ratio >= 0.9 THEN 1.0 ELSE 0.0 END), 2) AS 
+pct_near_free_flow,
+  ROUND(100 * AVG(CASE WHEN speed_ratio >= 0.6 AND speed_ratio < 0.9 THEN 1.0 
+ELSE 0.0 END), 2) AS pct_reduced,
+  ROUND(100 * AVG(CASE WHEN speed_ratio < 0.6 THEN 1.0 ELSE 0.0 END), 2) AS 
+pct_low
+FROM cong_eval GROUP BY month ORDER BY month;
+(The 0.9/0.6 band edges are descriptive display bins, not the congestion thresholds.)
+F04 Join: traffic with the sensor baseline, share of readings below each sensor's
+reference speed.
+SELECT t.sensor_id, b.ref_speed, ROUND(100 * AVG(CASE WHEN t.speed < 
+b.ref_speed THEN 1.0 ELSE 0.0 END), 2) AS pct_below_ref
+FROM traffic_valid t JOIN sensor_baseline b ON t.sensor_id = b.sensor_id 
+WHERE t.flow > 0 GROUP BY t.sensor_id, b.ref_speed ORDER BY pct_below_ref 
+DESC LIMIT 20;
+F05 Subquery: hours whose average flow exceeds the overall average flow.
+SELECT hour, ROUND(AVG(flow), 2) AS avg_flow FROM traffic_valid GROUP BY hour
+HAVING AVG(flow) > (SELECT AVG(flow) FROM traffic_valid) ORDER BY hour;
+F06 CTE + ROW_NUMBER: each sensor's busiest hour.
+WITH sh AS (SELECT sensor_id, hour, AVG(flow) AS avg_flow FROM traffic_valid 
+GROUP BY sensor_id, hour),
+     r AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY sensor_id ORDER BY 
+avg_flow DESC) AS rn FROM sh)
+SELECT hour AS busiest_hour, COUNT(*) AS sensors FROM r WHERE rn = 1 GROUP BY 
+hour ORDER BY sensors DESC;
+F07 Top-3 slowest hours per sensor (Top-N per group):
+WITH sh AS (SELECT sensor_id, hour, AVG(speed) AS avg_speed FROM 
+traffic_valid WHERE flow > 0 GROUP BY sensor_id, hour),
+     r AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY sensor_id ORDER BY 
+avg_speed) AS rn FROM sh)
+SELECT * FROM r WHERE rn <= 3 ORDER BY sensor_id, rn LIMIT 60;
+F08 RANK vs DENSE_RANK vs ROW_NUMBER on tied values:
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 45 of 80
+WITH f AS (SELECT sensor_id, ROUND(100 * AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END), 0) AS pct
+           FROM cong_eval GROUP BY sensor_id HAVING COUNT(*) >= 2000)
+SELECT sensor_id, pct, RANK() OVER (ORDER BY pct DESC) AS rk, DENSE_RANK() 
+OVER (ORDER BY pct DESC) AS drk, ROW_NUMBER() OVER (ORDER BY pct DESC) AS rn
+FROM f ORDER BY pct DESC LIMIT 30;
+F09 Moving average (historical smoothing, not forecasting): 7-day moving average of
+daily network speed.
+WITH d AS (SELECT to_date(ts) AS d, AVG(speed) AS avg_speed FROM 
+traffic_valid WHERE flow > 0 GROUP BY to_date(ts))
+SELECT d, ROUND(avg_speed, 2) AS daily_avg, ROUND(AVG(avg_speed) OVER (ORDER 
+BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW), 2) AS ma7 FROM d ORDER BY d;
+F10 Time-based aggregation (weekly):
+SELECT date_trunc('week', ts) AS week_start, ROUND(AVG(flow), 2) AS avg_flow, 
+ROUND(AVG(speed), 2) AS avg_speed FROM traffic_valid GROUP BY 1 ORDER BY 1;
+F11 Top-N per month: the 5 most congested sensors each month.
+WITH m AS (SELECT month, sensor_id, COUNT(*) AS n, AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END) AS frac
+           FROM cong_eval GROUP BY month, sensor_id HAVING COUNT(*) >= 500),
+     r AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY month ORDER BY frac 
+DESC) AS rn FROM m)
+SELECT month, sensor_id, ROUND(100 * frac, 2) AS pct_congested FROM r WHERE 
+rn <= 5 ORDER BY month, rn;
+F12 Month-over-month comparison ( LAG ):
+WITH m AS (SELECT month, AVG(speed) AS avg_speed FROM traffic_valid WHERE 
+flow > 0 GROUP BY month)
+SELECT month, ROUND(avg_speed, 2) AS avg_speed, ROUND(100 * (avg_speed - 
+LAG(avg_speed) OVER (ORDER BY month)) / LAG(avg_speed) OVER (ORDER BY month), 
+2) AS pct_change FROM m ORDER BY month;
+F13 Data-quality sensitivity (interpolation effect): does the congestion share differ for
+interpolated readings?
+SELECT is_interpolated, COUNT(*) AS n, ROUND(100 * AVG(CASE WHEN level IN 
+('moderate','heavy') THEN 1.0 ELSE 0.0 END), 2) AS pct_congested FROM 
+cong_eval GROUP BY is_interpolated;
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 46 of 80
+Relevance map (for the viva): HAVING filters groups (not rows), so use it to drop low-
+coverage sensors; CTEs make multi-step logic readable; ROW_NUMBER  gives unique ranks
+(Top-N), RANK  leaves gaps after ties, DENSE_RANK  does not; LAG  compares to the
+previous row (month-over-month); a ROWS frame gives moving windows; every window
+function forces a shuffle on its PARTITION BY key.
+PySpark twin (required for SQL-vs-DataFrame validation in §22), example for B01:
+from pyspark.sql import functions as F
+tv = spark.table('traffic_valid')
+b01 = (tv.groupBy('hour').agg(F.count('*').alias('n'), F.round(F.avg('flow'), 
+2).alias('avg_flow'),
+        F.round(F.avg('speed'), 2).alias('avg_speed'), 
+F.round(F.avg('occupancy'), 3).alias('avg_occ')).orderBy('hour'))
+b01.show(24)
+16. Traffic Congestion Identification (descriptive classification, no 
+ML)
+16.1 Design principles
+1. Per-sensor reference, not one global threshold. A 40 km/h reading is normal on a
+congested arterial and abnormal on a motorway. Each sensor is judged against its own
+2024 behaviour.
+2. Avoid the circularity trap. If you simply labelled the slowest 10% of each sensor's
+readings as 'congested', every sensor would be congested exactly 10% of the time
+and sensor rankings would be meaningless. So per-sensor percentiles are used to
+define a reference (free-flow) speed, and congestion is a statement about how far a
+reading falls below that reference. Sensors can then differ genuinely in congestion
+frequency.
+3. Use all three variables. Speed shows the effect, occupancy corroborates saturation,
+flow disambiguates empty roads from jams.
+4. Everything is a SQL expression over observed data: interpretable, auditable, no
+model fitting, no prediction.
+16.2 Definitions
+For each sensor s, computed from valid, non-interpolated readings with flow > 0 :
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 47 of 80
+Per reading (valid rows only):
+Heavy congestion therefore requires two independent signs (low speed and saturated
+occupancy); moderate congestion is a speed reduction alone. 'Congested' = moderate or
+heavy.
+16.3 Choosing thresholds from the data (not by decree)
+T_MODERATE  and T_HEAVY  are parameters in config/settings.py . The starting values
+below are hypotheses to be confirmed or changed by the evidence, not facts. Agencies
+define congestion as speed falling to some fraction of free-flow speed, and the exact
+Quantity Definition Why
+ref_speed 85th percentile of the sensor's
+speed
+Free-flow reference. P85 is a long-
+standing traffic-engineering
+convention for prevailing speed and
+is robust to rare high outliers.
+Limitation in 16.6
+occ_crit Occupancy (rounded to a whole
+percent) at which the sensor's
+mean flow is highest
+Classic flow–occupancy
+relationship: flow rises with
+occupancy up to capacity, then falls
+as traffic breaks down. Occupancy
+above occ_crit  marks the
+congested regime. Computed only
+from bins with at least 30 readings
+speed_ratio speed / ref_speed Dimensionless speed reduction,
+comparable across roads
+Level Rule
+no_traffic flow = 0  (speed undefined; never counted as
+congestion)
+unknown Sensor has no baseline (fewer than
+CONG_MIN_BASE  usable readings)
+heavy speed_ratio < T_HEAVY  and occupancy ≥
+occ_crit
+moderate speed_ratio < T_MODERATE  (and not heavy)
+normal otherwise
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 48 of 80
+fractions differ between sources; look up and cite the definition your course or
+reference uses (e.g. a Travel Time Index definition, or Highway Capacity Manual level-of-
+service ideas) and state how your thresholds relate to it. I have not verified which one
+your institution expects.
+Procedure:
+1. Run build_baseline.py  (below).
+2. Run evidence queries T01–T03 and plot T01.
+3. Accept a threshold only if it passes all three tests, then write the decision record.
+-- queries/sql/T01.sql  speed-ratio histogram (assumes occupancy in percent; 
+multiply by 100 first if it is a fraction)
+SELECT FLOOR(t.speed / b.ref_speed * 20) / 20.0 AS ratio_bin, COUNT(*) AS n
+FROM traffic_valid t JOIN sensor_baseline b ON t.sensor_id = b.sensor_id
+WHERE t.flow > 0 AND t.is_interpolated = 0 GROUP BY 1 ORDER BY 1;
+-- queries/sql/T02.sql  occupancy corroboration by ratio band
+SELECT FLOOR(t.speed / b.ref_speed * 10) / 10.0 AS ratio_band, COUNT(*) AS n,
+       ROUND(100 * AVG(CASE WHEN t.occupancy >= b.occ_crit THEN 1.0 ELSE 0.0 
+END), 1) AS pct_at_or_above_crit
+FROM traffic_valid t JOIN sensor_baseline b ON t.sensor_id = b.sensor_id
+WHERE t.flow > 0 AND t.is_interpolated = 0 AND b.occ_crit IS NOT NULL GROUP 
+BY 1 ORDER BY 1;
+-- queries/sql/T03.sql  sensitivity of the congested share to the threshold 
+(single pass)
+SELECT COUNT(*) AS n,
+  ROUND(100 * AVG(CASE WHEN t.speed / b.ref_speed < 0.40 THEN 1.0 ELSE 0.0 
+Test Evidence query Pass criterion
+Valley / shoulder
+test
+T01: histogram of speed_ratio
+(bins of 0.05)
+The threshold sits on the lower
+shoulder or valley separating
+the free-flow mass near the top
+from the low-speed tail
+Occupancy
+corroboration
+T02: for each ratio band, share of
+readings with occupancy ≥
+occ_crit
+Share rises steeply as ratio falls;
+T_HEAVY  is where most
+readings are already at or above
+occ_crit
+Stability T03: share of readings below
+each candidate threshold
+The congested share changes
+smoothly within ±0.05 of the
+chosen value (no cliff)
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 49 of 80
+END), 2) AS pct_lt_040,
+  ROUND(100 * AVG(CASE WHEN t.speed / b.ref_speed < 0.50 THEN 1.0 ELSE 0.0 
+END), 2) AS pct_lt_050,
+  ROUND(100 * AVG(CASE WHEN t.speed / b.ref_speed < 0.60 THEN 1.0 ELSE 0.0 
+END), 2) AS pct_lt_060,
+  ROUND(100 * AVG(CASE WHEN t.speed / b.ref_speed < 0.70 THEN 1.0 ELSE 0.0 
+END), 2) AS pct_lt_070,
+  ROUND(100 * AVG(CASE WHEN t.speed / b.ref_speed < 0.75 THEN 1.0 ELSE 0.0 
+END), 2) AS pct_lt_075,
+  ROUND(100 * AVG(CASE WHEN t.speed / b.ref_speed < 0.80 THEN 1.0 ELSE 0.0 
+END), 2) AS pct_lt_080
+FROM traffic_valid t JOIN sensor_baseline b ON t.sensor_id = b.sensor_id 
+WHERE t.flow > 0 AND t.is_interpolated = 0;
+Decision record (fill in; include in the report):
+Add to config/settings.py :
+HDFS_CONG     = f'{HDFS_URI}/gomo/congestion'
+HDFS_BASELINE = f'{HDFS_RESULTS}/sensor_baseline'
+HDFS_EPISODES = f'{HDFS_RESULTS}/episodes'
+CONG_MIN_BASE = 2000      # min usable readings per sensor for a baseline 
+(about 3 weeks of 15-min data at most 35,136/yr)
+T_MODERATE = 0.75         # STARTING HYPOTHESIS, set from section 16.3 
+evidence
+T_HEAVY    = 0.50         # STARTING HYPOTHESIS, set from section 16.3 
+evidence
+16.4 Worked interpretation examples (hypothetical numbers for illustration 
+only; not from your data)
+Sensor S has ref_speed = 80  and occ_crit = 20  (%). With T_MODERATE=0.75 ,
+T_HEAVY=0.50 :
+Item Value
+T01 evidence (screenshot, valley location) [RUN & PASTE]
+T02 evidence [RUN & PASTE]
+T03 evidence [RUN & PASTE]
+Chosen T_MODERATE , T_HEAVY [decide from evidence]
+Cited external definition and how it relates [cite]
+Sensitivity of key conclusions to ±0.05 [RUN & PASTE]
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 50 of 80
+16.5 Build scripts
+Updated src/spark_apps/views.py  (replaces the §12.2 version):
+import sys
+sys.path.append('.')
+from pyspark.sql import functions as F
+from config.settings import (HDFS_CLEAN, HDFS_CONG, HDFS_BASELINE, 
+HDFS_EPISODES, RAW_META_PATH, META_KEY, META_LAT, META_LON)
+def load_views(spark, with_congestion=True):
+    spark.read.parquet(HDFS_CLEAN).createOrReplaceTempView('traffic')
+    spark.sql('CREATE OR REPLACE TEMP VIEW traffic_valid AS SELECT * FROM 
+traffic WHERE is_valid')
+    try:
+        m = spark.read.option('header', True).option('inferSchema', 
+True).csv(RAW_META_PATH).withColumn('sensor_id', 
+F.col(META_KEY).cast('string'))
+        if META_LAT and META_LON:
+            m = m.withColumn('lat', 
+F.col(META_LAT).cast('double')).withColumn('lon', 
+F.col(META_LON).cast('double'))
+        m.createOrReplaceTempView('sensors')
+    except Exception as e:
+        print('sensors view unavailable:', type(e).__name__)
+    if with_congestion:
+        try:
+            
+spark.read.parquet(HDFS_CONG).createOrReplaceTempView('congestion')
+Reading (flow, occ %,
+speed)
+speed_ratio Level Reasoning
+(35, 28, 33) 0.41 heavy Far below reference and occupancy
+beyond occ_crit
+(20, 12, 36) 0.45 moderate Very slow but occupancy not
+saturated (e.g. a slow-moving incident
+or detector artefact); speed alone
+does not prove heavy congestion
+(30, 17, 52) 0.65 moderate Noticeable speed reduction
+(25, 10, 78) 0.98 normal Near free-flow
+(0, 0, 0) – no_traffic Empty road, not a jam
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 51 of 80
+            spark.sql("CREATE OR REPLACE TEMP VIEW cong_eval AS SELECT * FROM 
+congestion WHERE level IN ('normal','moderate','heavy')")
+            
+spark.read.parquet(HDFS_BASELINE).createOrReplaceTempView('sensor_baseline')
+            
+spark.read.parquet(HDFS_EPISODES).createOrReplaceTempView('episodes')
+        except Exception as e:
+            print('congestion views not built yet:', type(e).__name__)
+src/spark_apps/build_baseline.py  (run first):
+import sys
+sys.path.append('.')
+from config.settings import HDFS_BASELINE, OCC_MAX, CONG_MIN_BASE
+from src.common import get_spark, timed
+from src.spark_apps.views import load_views
+spark = get_spark('build_baseline'); spark.sparkContext.setLogLevel('WARN')
+load_views(spark, with_congestion=False)
+speed_ref = spark.sql(f'''
+  SELECT sensor_id, percentile_approx(speed, 0.85, 10000) AS ref_speed, 
+percentile_approx(speed, 0.50, 10000) AS median_speed, COUNT(*) AS n_base
+  FROM traffic_valid WHERE is_interpolated = 0 AND flow > 0
+  GROUP BY sensor_id HAVING COUNT(*) >= {CONG_MIN_BASE}''')
+# occupancy is converted to percent so occ_crit is comparable across datasets 
+(OCC_MAX is 100 or 1)
+occ_crit = spark.sql(f'''
+  WITH bins AS (SELECT sensor_id, CAST(ROUND(occupancy * 100.0 / {OCC_MAX}) 
+AS INT) AS occ_bin, AVG(flow) AS avg_flow, COUNT(*) AS n
+                FROM traffic_valid WHERE is_interpolated = 0
+                GROUP BY sensor_id, CAST(ROUND(occupancy * 100.0 / {OCC_MAX}) 
+AS INT) HAVING COUNT(*) >= 30),
+       r AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY sensor_id ORDER BY 
+avg_flow DESC) AS rn FROM bins)
+  SELECT sensor_id, occ_bin AS occ_crit FROM r WHERE rn = 1''')
+with timed('baseline'):
+    speed_ref.join(occ_crit, 'sensor_id', 
+'left').coalesce(1).write.mode('overwrite').parquet(HDFS_BASELINE)
+spark.read.parquet(HDFS_BASELINE).describe('ref_speed', 'occ_crit', 
+'n_base').show()
+If OCC_MAX  is 100 the evidence queries use occupancy  directly; if it is 1.0, multiply
+occupancy  by 100 in T02 and in later congestion SQL that compares with occ_crit .
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 52 of 80
+src/spark_apps/build_congestion.py  (run after thresholds are decided):
+import sys
+sys.path.append('.')
+from config.settings import HDFS_CONG, HDFS_EPISODES, OCC_MAX, T_MODERATE, 
+T_HEAVY
+from src.common import get_spark, timed
+from src.spark_apps.views import load_views
+spark = get_spark('build_congestion'); spark.sparkContext.setLogLevel('WARN')
+load_views(spark, with_congestion=False)
+from config.settings import HDFS_BASELINE
+spark.read.parquet(HDFS_BASELINE).createOrReplaceTempView('sensor_baseline')
+lab = spark.sql(f'''
+  SELECT t.sensor_id, t.ts, t.month, t.day, t.hour, t.slot, t.dow, 
+t.is_weekend, t.flow, t.occupancy, t.speed, t.is_interpolated,
+         t.speed / b.ref_speed AS speed_ratio,
+         CASE WHEN t.flow = 0 THEN 'no_traffic'
+              WHEN b.ref_speed IS NULL OR b.ref_speed <= 0 THEN 'unknown'
+              WHEN t.speed / b.ref_speed < {T_HEAVY} AND t.occupancy * 100.0 
+/ {OCC_MAX} >= b.occ_crit THEN 'heavy'
+              WHEN t.speed / b.ref_speed < {T_MODERATE} THEN 'moderate'
+              ELSE 'normal' END AS level
+  FROM traffic_valid t LEFT JOIN sensor_baseline b ON t.sensor_id = 
+b.sensor_id''')
+with timed('write congestion labels'):
+    (lab.repartition('month').sortWithinPartitions('sensor_id', 
+'ts').write.mode('overwrite')
+        .partitionBy('month').option('maxRecordsPerFile', 
+5000000).parquet(HDFS_CONG))
+spark.read.parquet(HDFS_CONG).createOrReplaceTempView('congestion')
+episodes = spark.sql('''
+  WITH b AS (SELECT sensor_id, ts, speed_ratio, CASE WHEN level IN 
+('moderate','heavy') THEN 1 ELSE 0 END AS c FROM congestion),
+       l AS (SELECT *, LAG(c) OVER w AS prev_c, LAG(ts) OVER w AS prev_ts 
+FROM b WINDOW w AS (PARTITION BY sensor_id ORDER BY ts)),
+       s AS (SELECT *, CASE WHEN c = 1 AND NOT (COALESCE(prev_c, 0) = 1 AND 
+unix_timestamp(ts) - unix_timestamp(prev_ts) = 900) THEN 1 ELSE 0 END AS 
+is_start FROM l),
+       i AS (SELECT *, SUM(is_start) OVER (PARTITION BY sensor_id ORDER BY ts 
+ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS ep FROM s)
+  SELECT sensor_id, ep AS episode_id, MIN(ts) AS start_ts, MAX(ts) AS end_ts, 
+COUNT(*) AS slots, COUNT(*) * 15 AS duration_min,
+         ROUND(MIN(speed_ratio), 3) AS worst_ratio
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 53 of 80
+  FROM i WHERE c = 1 GROUP BY sensor_id, ep''')
+episodes.write.mode('overwrite').parquet(HDFS_EPISODES)
+spark.sql("SELECT level, COUNT(*) AS n FROM congestion GROUP BY level ORDER 
+BY n DESC").show()
+Episode logic: a new episode starts when a congested reading is not the direct 15-minute
+successor of a congested reading. Missing/invalid readings (absent from
+traffic_valid ) therefore end an episode; slots × 15  is the duration (the 900-second
+test assumes 15-minute spacing: confirm in Phase 2).
+16.6 Limitations (state them in the report)
+ref_speed  is estimated from the same year it is applied to (descriptive, not
+predictive). On chronically congested sensors the P85 may sit below true free-flow
+speed, understating congestion there.
+Speed is a mean over the interval; short stop-and-go episodes can be averaged away.
+Interpolated values smooth further.
+Occupancy depends on detector length and lane aggregation, which we may not
+know; occ_crit  is an empirical proxy for capacity, noisy for sensors with few high-
+occupancy readings (null → no 'heavy' for that sensor; documented).
+No weather, incident, roadworks or event context; thresholds are not calibrated
+against ground-truth congestion.
+Slow roads (low speed limits) are handled by the sensor-relative ratio, but a sensor
+that is almost never free-flowing hides its congestion.
+This is a retrospective, rule-based labelling; it makes no claim about future
+conditions.
+17. Statistical Analysis
+The statistical queries are E01–E07 (§15.E). Run them with the harness ( ROWS=5000
+python src/spark_apps/run_query.py ... ; the environment variable raises the harness
+row cap if you edit .limit(1000)  to .limit(int(os.environ.get('ROWS', 1000))) ).
+2-D binned density (Big Data way: bin in Spark, plot only the bins), query E08 :
+SELECT FLOOR(occupancy / 2) * 2 AS occ_bin, FLOOR(speed / 5) * 5 AS 
+speed_bin, COUNT(*) AS n
+FROM traffic_valid WHERE flow > 0 GROUP BY 1, 2;
+src/stats/plot_stats.py :
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 54 of 80
+import pandas as pd, seaborn as sns, matplotlib.pyplot as plt, os
+Q = 'reports/query_outputs/'; os.makedirs('reports/figures', exist_ok=True)
+r = pd.read_csv(Q + 'E02.csv').iloc[0]
+v = ['flow', 'speed', 'occupancy']
+M = pd.DataFrame(1.0, index=v, columns=v)
+for a, b, k in [('flow', 'speed', 'r_flow_speed'), ('occupancy', 'speed', 
+'r_occ_speed'), ('flow', 'occupancy', 'r_flow_occ')]:
+    M.loc[a, b] = M.loc[b, a] = r[k]
+plt.figure(figsize=(4.5, 4)); sns.heatmap(M, annot=True, vmin=-1, vmax=1, 
+cmap='coolwarm', fmt='.2f')
+plt.title('Pearson correlation (pooled)'); plt.tight_layout(); 
+plt.savefig('reports/figures/E02_corr.png', dpi=200)
+d = pd.read_csv(Q + 'E08.csv').pivot(index='speed_bin', columns='occ_bin', 
+values='n').sort_index(ascending=False)
+plt.figure(figsize=(8, 5)); sns.heatmap(d, cmap='viridis', 
+norm=plt.matplotlib.colors.LogNorm())
+plt.title('Occupancy vs speed: reading counts'); plt.tight_layout(); 
+plt.savefig('reports/figures/E08_occ_speed.png', dpi=200)
+h = pd.read_csv(Q + 'E06.csv'); plt.figure(figsize=(7, 4)); 
+plt.bar(h['speed_bin'], h['n'], width=4.5)
+plt.yscale('log'); plt.xlabel('speed bin'); plt.ylabel('readings (log)'); 
+plt.tight_layout(); plt.savefig('reports/figures/E06_speed_hist.png', 
+dpi=200)
+Interpretation checklist: (1) Is the flow–speed correlation weak although the two are
+related? Explain with the non-monotonic fundamental diagram. (2) Is occupancy–speed
+strongly negative? (3) Do within-sensor correlations (E03) differ from pooled (E02)? (4)
+How much of speed variance does the hour explain (E04)? (5) Skew and tails (E07, E06):
+what do they imply for choosing medians over means?
+18. Temporal Analysis
+Queries: B01–B10 (§15.B), B09 and C02/C05/C06 for congestion over time. After running
+them, generate the figures with src/viz/plot_temporal.py :
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 55 of 80
+import pandas as pd, matplotlib.pyplot as plt, seaborn as sns, os
+Q = 'reports/query_outputs/'; os.makedirs('reports/figures', exist_ok=True)
+b01 = pd.read_csv(Q + 'B01.csv')
+fig, ax = plt.subplots(1, 3, figsize=(15, 4))
+for a, (c, t) in zip(ax, [('avg_flow', 'Mean flow'), ('avg_speed', 'Mean 
+speed'), ('avg_occ', 'Mean occupancy')]):
+    a.plot(b01['hour'], b01[c], marker='o'); a.set_title(t + ' by hour'); 
+a.set_xlabel('Hour of day'); a.grid(alpha=0.3)
+fig.tight_layout(); fig.savefig('reports/figures/B01_hourly.png', dpi=200)
+b05 = pd.read_csv(Q + 'B05.csv'); plt.figure(figsize=(8, 4))
+plt.plot(b05['hour'], b05['wkday_flow'], label='Weekday'); 
+plt.plot(b05['hour'], b05['wkend_flow'], label='Weekend')
+plt.xlabel('Hour'); plt.ylabel('Mean flow'); plt.legend(); 
+plt.grid(alpha=0.3); plt.tight_layout(); 
+plt.savefig('reports/figures/B05_weekday_weekend.png', dpi=200)
+b06 = pd.read_csv(Q + 'B06.csv'); plt.figure(figsize=(8, 4)); 
+plt.bar(b06['month'], b06['avg_flow'])
+plt.xlabel('Month'); plt.ylabel('Mean flow'); plt.tight_layout(); 
+plt.savefig('reports/figures/B06_monthly.png', dpi=200)
+b09 = pd.read_csv(Q + 'B09.csv').pivot(index='dow', columns='hour', 
+values='pct_congested')
+plt.figure(figsize=(11, 3.5)); sns.heatmap(b09, cmap='YlOrRd', cbar_kws=
+{'label': '% readings congested'})
+plt.ylabel('Weekday (1=Mon)'); plt.xlabel('Hour'); plt.tight_layout(); 
+plt.savefig('reports/figures/B09_heatmap.png', dpi=200)
+What to write for each figure: one sentence for the pattern (e.g. where the peaks are),
+one for the magnitude (with the number from the CSV), one caveat (sample size, DST,
+interpolation).
+19. Geographical Hotspot Analysis
+Decision gate: open inspect_04_metadata.py  output. If latitude and longitude columns
+exist, set META_LAT / META_LON  and run D01–D05. Otherwise, say explicitly in the report
+that no coordinates are available, skip maps, and use the alternative below. Never derive
+or guess locations from sensor IDs.
+Maps ( src/viz/plot_geo.py ; needs pip install -U plotly ):
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 56 of 80
+import pandas as pd, plotly.express as px, os
+Q = 'reports/query_outputs/'; os.makedirs('reports/figures', exist_ok=True)
+h = pd.read_csv(Q + 'D02.csv')
+fig = px.scatter_map(h, lat='lat', lon='lon', color='pct_congested', 
+size='pct_congested', hover_name='sensor_id',
+                     color_continuous_scale='YlOrRd', zoom=10, 
+map_style='open-street-map', title='Congestion hotspots (top sensors by 
+congestion frequency)')
+fig.write_html('reports/figures/D02_hotspots.html')
+g = pd.read_csv(Q + 'D03.csv')
+fig2 = px.scatter_map(g, lat='lat_cell', lon='lon_cell', 
+color='pct_congested', size='sensors', color_continuous_scale='YlOrRd',
+                      zoom=10, map_style='open-street-map', title='Congestion 
+by 0.01-degree grid cell')
+fig2.write_html('reports/figures/D03_grid.html')
+If your Plotly is older, px.scatter_mapbox(..., mapbox_style='open-street-map')  is
+the equivalent.
+Alternative without coordinates: (1) rank sensors by congestion frequency (C03/C08);
+(2) a sensor × hour heat map of pct_congested  for the top 30 sensors; (3) group sensors
+by any real metadata attribute (road category, district) as in D05; (4) report clearly that
+spatial adjacency of hotspots cannot be assessed.
+Interpretation cautions: a hotspot is a sensor with high congestion frequency, not a
+verified road segment; sensor placement is not random; grid cells with few sensors are
+noisy (hence the ≥3-sensor filter).
+20. Visualization and Dashboard
+20.1 Visualization plan
+# Visualization Source Tool
+1 Monthly traffic trend B06 / A10 Matplotlib bar + Plotly line
+2 Hourly distribution B01 Line, 3 panels
+3 Peak-hour comparison (AM vs
+PM)
+B07 Grouped bar
+4 Weekday vs weekend B05 Two-line chart
+5 Speed distribution E06 Histogram (Spark-binned)
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 57 of 80
+Static report figures come from Matplotlib/Seaborn (§17–19); the interactive versions live
+in Streamlit + Plotly.
+20.2 How the dashboard avoids rescanning the data
+Spark runs once per refresh ( export_dashboard_data.py ) and writes small additive
+tables (counts and sums by month, hour, sensor) to dashboard/data/*.parquet .
+Streamlit loads those with pandas, caches them ( st.cache_data ), and recomputes any
+filtered average as sum / count . Changing a filter never touches the 2024 fact table, and
+the dashboard does not need Spark or HDFS to run. Optional drill-downs can read
+MongoDB.
+20.3 src/spark_apps/export_dashboard_data.py
+import sys, os, math
+sys.path.append('.')
+from src.common import get_spark
+from src.spark_apps.views import load_views
+spark = get_spark('export_dashboard'); 
+spark.sparkContext.setLogLevel('WARN'); load_views(spark)
+OUT = 'dashboard/data'; os.makedirs(OUT, exist_ok=True)
+LV = '''SUM(CASE WHEN level = 'moderate' THEN 1 ELSE 0 END) AS n_mod, 
+SUM(CASE WHEN level = 'heavy' THEN 1 ELSE 0 END) AS n_heavy,
+        SUM(CASE WHEN level IN ('normal','moderate','heavy') THEN 1 ELSE 0 
+END) AS n_eval,
+        SUM(CASE WHEN flow > 0 THEN speed END) AS sum_speed_f, SUM(CASE WHEN 
+flow > 0 THEN 1 ELSE 0 END) AS n_f'''
+# Visualization Source Tool
+6 Intensity distribution E06 (flow) Histogram, log y
+7 Occupancy distribution E06
+(occupancy)
+Histogram
+8 Top congested sensors C03 Horizontal bar
+9 Congestion frequency by sensor C08 Bar / table
+10 Congestion by month C05 Stacked bar (moderate,
+heavy)
+11 Correlations E02, E08 Heat maps
+12 Hotspot map (if coordinates
+exist)
+D02, D03 Plotly map
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 58 of 80
+def save(name, sql):
+    df = spark.sql(sql).toPandas()
+    assert len(df) < 2_000_000, f'{name} too large for a dashboard table'
+    df.to_parquet(f'{OUT}/{name}.parquet', index=False); print(name, 
+len(df)); return df
+save('hourly', f'SELECT month, is_weekend, hour, COUNT(*) AS n, SUM(flow) AS 
+sum_flow, SUM(occupancy) AS sum_occ, {LV} FROM congestion GROUP BY month, 
+is_weekend, hour')
+save('dow_hour', f'SELECT month, dow, hour, {LV} FROM congestion GROUP BY 
+month, dow, hour')
+save('sensor_hour', f'SELECT sensor_id, hour, COUNT(*) AS n, {LV} FROM 
+congestion GROUP BY sensor_id, hour')
+sm = save('sensor_month', f'SELECT sensor_id, month, COUNT(*) AS n, {LV} FROM 
+congestion GROUP BY sensor_id, month')
+has_geo = 'sensors' in [t.name for t in spark.catalog.listTables()] and 'lat' 
+in spark.table('sensors').columns
+if has_geo:
+    geo = spark.sql('SELECT sensor_id, lat, lon FROM 
+sensors').toPandas().drop_duplicates('sensor_id')
+    sm.merge(geo, on='sensor_id', 
+how='left').to_parquet(f'{OUT}/sensor_month.parquet', index=False)
+for col, where in [('speed', 'flow > 0'), ('flow', 'TRUE'), ('occupancy', 
+'TRUE')]:      # data-driven bin width: P99 / 40
+    p99 = spark.sql(f'SELECT percentile_approx({col}, 0.99) FROM 
+traffic_valid WHERE {where}').first()[0]
+    w = max(float(p99) / 40.0, 1e-6)
+    save(f'dist_{col}', f'SELECT FLOOR({col} / {w}) * {w} AS bin, COUNT(*) AS 
+n FROM traffic_valid WHERE {where} GROUP BY 1 ORDER BY 1')
+save('corr', 'SELECT corr(flow, speed) AS r_flow_speed, corr(occupancy, 
+speed) AS r_occ_speed, corr(flow, occupancy) AS r_flow_occ, COUNT(*) AS n 
+FROM traffic_valid WHERE flow > 0')
+20.4 dashboard/app.py  (run: streamlit run dashboard/app.py )
+import os
+import pandas as pd, streamlit as st, plotly.express as px
+st.set_page_config(page_title='GO-MO 2024 Traffic Congestion', layout='wide')
+D = os.path.join(os.path.dirname(__file__), 'data')
+@st.cache_data
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 59 of 80
+def load(name):
+    return pd.read_parquet(os.path.join(D, name + '.parquet'))
+hourly, dh, sh, sm, corr = load('hourly'), load('dow_hour'), 
+load('sensor_hour'), load('sensor_month'), load('corr')
+st.title('Smart Urban Traffic Congestion Analysis: GO-MO 2024')
+# ---- filters ----
+months = st.sidebar.multiselect('Months', list(range(1, 13)), 
+default=list(range(1, 13)))
+day = st.sidebar.radio('Day type', ['All', 'Weekday', 'Weekend'])
+min_eval = st.sidebar.slider('Min evaluated readings per sensor', 0, 10000, 
+2000, 500)
+h = hourly[hourly.month.isin(months)]
+if day != 'All':
+    h = h[h.is_weekend == (day == 'Weekend')]
+T = h[['n', 'n_f', 'sum_speed_f', 'sum_flow', 'n_eval', 'n_mod', 
+'n_heavy']].sum()
+c1, c2, c3, c4 = st.columns(4)
+c1.metric('Valid readings', f'{int(T.n):,}')
+c2.metric('Mean speed (flow > 0)', f'{T.sum_speed_f / max(T.n_f, 1):.1f}')
+c3.metric('Mean flow', f'{T.sum_flow / max(T.n, 1):.1f}')
+c4.metric('Congested share', f'{100 * (T.n_mod + T.n_heavy) / max(T.n_eval, 
+1):.2f}%')
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(['Temporal', 'Congestion', 
+'Sensors', 'Hotspot map', 'Statistics', 'Observations'])
+with tab1:
+    g = h.groupby('hour')[['n', 'n_f', 'sum_speed_f', 
+'sum_flow']].sum().reset_index()
+    g['Mean flow'] = g.sum_flow / g.n; g['Mean speed'] = g.sum_speed_f / 
+g.n_f
+    st.plotly_chart(px.line(g, x='hour', y=['Mean flow', 'Mean speed'], 
+markers=True, title='Hourly profile'), use_container_width=True)
+    m = hourly.groupby('month')[['n', 'sum_flow']].sum().reset_index(); 
+m['Mean flow'] = m.sum_flow / m.n
+    st.plotly_chart(px.bar(m, x='month', y='Mean flow', title='Monthly mean 
+flow (all days)'), use_container_width=True)
+with tab2:
+    d = dh[dh.month.isin(months)].groupby(['dow', 'hour'])[['n_eval', 
+'n_mod', 'n_heavy']].sum().reset_index()
+    d['pct'] = 100 * (d.n_mod + d.n_heavy) / d.n_eval.clip(lower=1)
+    st.plotly_chart(px.density_heatmap(d, x='hour', y='dow', z='pct', 
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 60 of 80
+histfunc='avg', color_continuous_scale='YlOrRd',
+                    title='% congested readings by weekday (1=Mon) and 
+hour'), use_container_width=True)
+    mm = hourly.groupby('month')[['n_eval', 'n_mod', 
+'n_heavy']].sum().reset_index()
+    st.plotly_chart(px.bar(mm, x='month', y=['n_mod', 'n_heavy'], 
+title='Congested readings by month'), use_container_width=True)
+s = sm[sm.month.isin(months)].groupby('sensor_id').agg(n_eval=('n_eval', 
+'sum'), n_mod=('n_mod', 'sum'), n_heavy=('n_heavy', 'sum'),
+        lat=('lat', 'first') if 'lat' in sm.columns else ('sensor_id', 
+'size')).reset_index()
+s = s[s.n_eval >= min_eval]; s['pct_congested'] = 100 * (s.n_mod + s.n_heavy) 
+/ s.n_eval; s['pct_heavy'] = 100 * s.n_heavy / s.n_eval
+with tab3:
+    top = s.sort_values('pct_congested', ascending=False).head(20)
+    st.plotly_chart(px.bar(top, x='pct_congested', y='sensor_id', 
+orientation='h', title='Top 20 sensors by congestion frequency'), 
+use_container_width=True)
+    pick = st.selectbox('Sensor drill-down', sorted(s.sensor_id.unique()))
+    p = sh[sh.sensor_id == pick].copy(); p['Mean speed'] = p.sum_speed_f / 
+p.n_f.clip(lower=1); p['% congested'] = 100 * (p.n_mod + p.n_heavy) / 
+p.n_eval.clip(lower=1)
+    st.plotly_chart(px.line(p, x='hour', y=['Mean speed', '% congested'], 
+markers=True, title=f'Sensor {pick}: hourly profile'), 
+use_container_width=True)
+with tab4:
+    if 'lon' in sm.columns:
+        gm = sm[sm.month.isin(months)].groupby('sensor_id').agg(n_eval=
+('n_eval', 'sum'), n_mod=('n_mod', 'sum'), n_heavy=('n_heavy', 'sum'), lat=
+('lat', 'first'), lon=('lon', 'first')).reset_index()
+        gm = gm[(gm.n_eval >= min_eval) & gm.lat.notna()]; 
+gm['pct_congested'] = 100 * (gm.n_mod + gm.n_heavy) / gm.n_eval
+        st.plotly_chart(px.scatter_map(gm, lat='lat', lon='lon', 
+color='pct_congested', size='pct_congested', hover_name='sensor_id', zoom=10,
+                        map_style='open-street-map', 
+color_continuous_scale='YlOrRd'), use_container_width=True)
+    else:
+        st.info('No sensor coordinates in the metadata, so no map is shown 
+(see report section 19).')
+with tab5:
+    a, b, c = st.columns(3)
+    for col, area in zip(['speed', 'flow', 'occupancy'], [a, b, c]):
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 61 of 80
+        area.plotly_chart(px.bar(load('dist_' + col), x='bin', y='n', 
+title=f'{col} distribution', log_y=True), use_container_width=True)
+    st.dataframe(corr.T.rename(columns={0: 'value'}))
+with tab6:
+    p = os.path.join(os.path.dirname(__file__), '..', 'reports', 
+'observations.md')
+    st.markdown(open(p).read() if os.path.exists(p) else 'Write your findings 
+in reports/observations.md.')
+The dashboard shows the same figures as the Spark query outputs because it re-
+aggregates the same additive tables; §22 checks that equality.
+21. Performance Analysis and Optimization
+21.1 Concepts to explain (with your measurements)
+Why Pandas struggles: Pandas needs the full data in RAM and uses far more memory
+than the CSV size (object dtypes, copies during operations). Measure instead of
+guessing: read 1,000,000 rows, run df.memory_usage(deep=True).sum() , and
+multiply by total_rows / 1e6 . This is an extrapolated estimate; label it as such.
+Pandas is also single-threaded for most operations.
+Why Spark fits: data is split into partitions processed in parallel by tasks,
+intermediate results spill to disk, and the optimizer minimises data read.
+Distributed processing: driver plans a DAG of stages; each stage runs one task per
+partition; wide operations shuffle by key.
+Partition pruning: WHERE month = 7  reads only month=07/ . Predicate pushdown:
+Parquet row-group statistics skip row groups that cannot match. Column pruning:
+only referenced columns are read.
+Spark SQL optimisation: Catalyst rewrites the logical plan (filter pushdown, constant
+folding, join selection); AQE coalesces shuffle partitions and can switch join strategy
+at runtime.
+21.2 src/benchmark/bench.py  (measures; nothing is pre-filled)
+import sys, time, statistics, csv, os
+sys.path.append('.')
+from pyspark.sql import functions as F
+from config.settings import HDFS_RAW24, HDFS_CLEAN, HDFS_URI
+from src.common import get_spark
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 62 of 80
+spark = get_spark('bench'); spark.sparkContext.setLogLevel('ERROR')
+CSV24 = 'data/extracted_2024/csv'; FLAT = f'{HDFS_URI}/gomo/bench/flat'; ZSTD 
+= f'{HDFS_URI}/gomo/bench/zstd'
+os.makedirs('reports', exist_ok=True)
+out = open('reports/benchmarks.csv', 'a', newline=''); w = csv.writer(out)
+def bench(label, fn, runs=3):
+    fn()                                              # warm-up (JVM, file-
+system cache); not counted
+    ts = []
+    for _ in range(runs):
+        spark.catalog.clearCache(); t0 = time.perf_counter(); fn(); 
+ts.append(time.perf_counter() - t0)
+    w.writerow([label, round(min(ts), 3), round(statistics.median(ts), 3), 
+runs]); out.flush()
+    print(f'{label}: median {statistics.median(ts):.2f}s (min 
+{min(ts):.2f}s)')
+# one-off setup: CSV copy of the 2024 subset, an unpartitioned Parquet copy, 
+a zstd copy
+if not os.path.exists(CSV24):
+    spark.read.parquet(HDFS_RAW24).coalesce(8).write.option('header', 
+True).csv(CSV24)
+clean = spark.read.parquet(HDFS_CLEAN)
+clean.write.mode('overwrite').parquet(FLAT)
+clean.write.mode('overwrite').option('compression', 'zstd').parquet(ZSTD)
+csv_df = lambda: spark.read.option('header', True).option('inferSchema', 
+True).csv(CSV24)
+q_avg = lambda d: d.groupBy('month').agg(F.avg('speed')).collect()
+# 1) CSV vs Parquet (same aggregation; the CSV has no derived month, so 
+compute it)
+bench('csv_avg_speed_by_month', lambda: 
+csv_df().groupBy(F.month(F.to_timestamp(F.col('ts'))).alias('m')).agg(F.avg(F
+.col(os.environ.get('SPEED_COL', 'avg_speed')).cast('double'))).collect())
+bench('parquet_avg_speed_by_month', lambda: 
+q_avg(spark.read.parquet(HDFS_CLEAN)))
+# 2) partition pruning: month=7 on partitioned vs flat
+bench('partitioned_month7', lambda: 
+spark.read.parquet(HDFS_CLEAN).filter('month = 
+7').agg(F.avg('speed')).collect())
+bench('flat_month7',        lambda: spark.read.parquet(FLAT).filter('month = 
+7').agg(F.avg('speed')).collect())
+# 3) column pruning: 1 column vs all columns
+bench('select_1_col', lambda: 
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 63 of 80
+spark.read.parquet(HDFS_CLEAN).agg(F.avg('speed')).collect())
+bench('select_all_cols_count_nonnull', lambda: 
+spark.read.parquet(HDFS_CLEAN).agg(*[F.count(c) for c in 
+clean.columns]).collect())
+# 4) caching: three aggregations on the same data
+def three(d):
+    d.groupBy('hour').count().collect(); d.groupBy('dow').count().collect(); 
+d.groupBy('month').count().collect()
+bench('no_cache_3_queries', lambda: three(spark.read.parquet(HDFS_CLEAN)))
+def cached():
+    d = spark.read.parquet(HDFS_CLEAN).cache(); d.count(); three(d); 
+d.unpersist()
+bench('cache_3_queries_incl_materialise', cached)
+# 5) shuffle partitions (AQE off to isolate the effect)
+spark.conf.set('spark.sql.adaptive.enabled', 'false')
+for n in (8, 48, 200):
+    spark.conf.set('spark.sql.shuffle.partitions', n)
+    bench(f'groupby_sensor_hour_shuffle_{n}', lambda: 
+spark.read.parquet(HDFS_CLEAN).groupBy('sensor_id', 
+'hour').agg(F.avg('speed')).collect())
+spark.conf.set('spark.sql.adaptive.enabled', 'true')
+# 6) compression: query time on zstd copy (sizes: see commands below)
+bench('zstd_avg_speed_by_month', lambda: q_avg(spark.read.parquet(ZSTD)))
+# 7) execution plans (screenshot these)
+spark.read.parquet(HDFS_CLEAN).filter('month = 7').select('sensor_id', 
+'speed').explain('formatted')
+spark.read.parquet(FLAT).filter('month = 7').select('sensor_id', 
+'speed').explain('formatted')
+In bench.py  the CSV benchmark expects the timestamp column named ts  (the CSV
+was written from raw2024 , which has the parsed ts  plus the original columns); set
+SPEED_COL  to your real speed column name. Adjust if your column names differ.
+Size comparison commands:
+du -sh data/extracted_2024/csv                       # CSV size
+hdfs dfs -du -s -h /gomo/clean /gomo/bench/flat /gomo/bench/zstd 
+/gomo/raw2024
+Results table to fill (from reports/benchmarks.csv ; run on the same idle machine;
+record CPU, RAM, disk type, Spark config):
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 64 of 80
+21.3 Memory, shuffle and caching guidance
+Memory: set driver_mem  to about half of RAM; avoid collect()  on large frames; if
+you see OutOfMemoryError , lower spark.sql.shuffle.partitions  or raise it so
+each task holds less data (depends on the stage), and check for skew (one sensor
+with far more rows).
+Shuffle: keep groupBy  keys low-cardinality where possible, filter and select columns
+before joins/aggregations, broadcast small tables ( F.broadcast(meta) ), let AQE
+coalesce partitions.
+Caching: cache only a DataFrame reused many times (e.g. the labeled table inside one
+script), call unpersist()  afterwards; caching a once-used DataFrame wastes
+memory.
+Explain plans: df.explain('formatted') ; look for PartitionFilters ,
+PushedFilters , ReadSchema , BroadcastHashJoin , Exchange  (= shuffle).
+21.4 Single-machine limitations (state these in the report)
+Local mode shares one disk, one memory pool and one set of CPU cores, so speed-ups
+come from multi-core parallelism and I/O reduction, not from adding machines. Shuffle
+never crosses a network. Results do not predict cluster speed-ups; they do demonstrate
+the same mechanisms (pruning, pushdown, columnar I/O, parallel tasks).
+Experiment Median (s) Interpretation
+CSV vs Parquet
+aggregation
+[RUN & PASTE] Parquet reads one column in binary form
+Partitioned vs flat, month
+7
+[RUN & PASTE] Partition pruning
+1 column vs all columns [RUN & PASTE] Column pruning
+No cache vs cache (3
+queries)
+[RUN & PASTE] Caching pays only when data is reused
+Shuffle partitions 8 / 48 /
+200
+[RUN & PASTE] Too many tiny tasks cost overhead; too
+few limit parallelism
+Snappy vs zstd [RUN & PASTE] +
+sizes
+Smaller files vs CPU cost
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 65 of 80
+22. Testing and Validation
+22.1 Test matrix
+Area Test Pass criterion
+Record counts raw2024  rows = rows printed by
+inspect_02_spark.py ; clean rows =
+raw rows − duplicates removed
+Equal / reconciled
+Date range min(ts) , max(ts)  within 2024-01-01 …
+2024-12-31; 12 months present
+Exact
+Sensor count COUNT(DISTINCT sensor_id)  equal in
+raw2024, clean and congestion
+Equal
+Missing values Null count of sensor_id , ts  = 0 0
+Duplicates (sensor_id, ts)  unique in clean 0
+Data types ts  timestamp, numeric columns
+double, flags int
+Schema check
+Aggregation
+consistency
+Sum of monthly counts = total; sum of
+level counts = valid rows; hourly sums
+add to monthly
+Exact
+SQL vs PySpark Same query both ways (e.g. B01) exceptAll  empty both
+directions
+Mongo vs Spark M2 vs equivalent SQL Equal within 1e-9
+Congestion logic heavy ⇒  ratio < T_HEAVY  and
+occupancy ≥ occ_crit ; moderate ⇒
+ratio < T_MODERATE ; no congestion
+when flow = 0
+0 violations
+Metadata join Share of sensors with metadata
+reported
+Number documented
+Visualization Plotted values equal the source CSV;
+histogram bins sum to the row count
+Exact
+Benchmarks 3 runs; min and median reported; results
+identical across formats
+Variation reported
+Dashboard Dashboard totals equal Spark totals for
+the same filter
+Equal
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 66 of 80
+22.2 src/validation/validate_all.py
+import sys, csv
+sys.path.append('.')
+import numpy as np
+from pyspark.sql import functions as F
+from config.settings import COL, HDFS_RAW24, YEAR, T_HEAVY, T_MODERATE, 
+OCC_MAX
+from src.common import get_spark
+from src.spark_apps.views import load_views
+spark = get_spark('validate'); spark.sparkContext.setLogLevel('ERROR'); 
+load_views(spark)
+rows = []
+def check(name, ok, detail=''):
+    rows.append((name, 'PASS' if ok else 'FAIL', detail)); print('PASS' if ok 
+else 'FAIL', '|', name, '|', detail)
+raw, t, tv, c = spark.read.parquet(HDFS_RAW24), spark.table('traffic'), 
+spark.table('traffic_valid'), spark.table('congestion')
+n_raw, n_clean = raw.count(), t.count()
+check('clean rows <= raw rows', n_clean <= n_raw, f'{n_clean} vs {n_raw}')
+r = t.agg(F.min('ts').alias('a'), F.max('ts').alias('b')).first()
+check('dates inside 2024', r.a.year == YEAR and r.b.year == YEAR, f'{r.a} .. 
+{r.b}')
+check('12 months present', t.select('month').distinct().count() == 12)
+check('sensor count raw == clean', 
+raw.select(COL['sensor']).distinct().count() == 
+t.select('sensor_id').distinct().count())
+check('no null keys', t.filter('sensor_id IS NULL OR ts IS NULL').count() == 
+0)
+check('no duplicate (sensor, ts)', t.count() == 
+t.dropDuplicates(['sensor_id', 'ts']).count())
+dt = dict(t.dtypes)
+check('types', dt['ts'] == 'timestamp' and dt['speed'] == 'double' and 
+dt['flow'] == 'double' and dt['occupancy'] == 'double')
+m_total = t.groupBy('month').count().agg(F.sum('count')).first()[0]
+check('monthly counts sum to total', m_total == n_clean)
+check('level counts sum to valid rows', c.count() == tv.count(), 
+f'{c.count()} vs {tv.count()}')
+# SQL vs PySpark (B01)
+sql_df = spark.sql('SELECT hour, ROUND(AVG(flow), 2) AS avg_flow, 
+ROUND(AVG(speed), 2) AS avg_speed FROM traffic_valid GROUP BY hour')
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 67 of 80
+df_df = tv.groupBy('hour').agg(F.round(F.avg('flow'), 2).alias('avg_flow'), 
+F.round(F.avg('speed'), 2).alias('avg_speed'))
+check('SQL == PySpark (hourly)', sql_df.exceptAll(df_df).count() == 0 and 
+df_df.exceptAll(sql_df).count() == 0)
+# congestion rule consistency
+b = spark.table('sensor_baseline')
+j = c.join(b, 'sensor_id', 'left')
+check('heavy rule holds', j.filter(f"level = 'heavy' AND NOT (speed_ratio < 
+{T_HEAVY} AND occupancy * 100.0 / {OCC_MAX} >= occ_crit)").count() == 0)
+check('moderate rule holds', c.filter(f"level = 'moderate' AND NOT 
+(speed_ratio < {T_MODERATE})").count() == 0)
+check('no congestion when flow = 0', c.filter("flow = 0 AND level IN 
+('moderate','heavy')").count() == 0)
+# MongoDB vs Spark (M2: months 6-8 hourly average speed, all readings)
+try:
+    from pymongo import MongoClient
+    db = MongoClient('mongodb://localhost:27017')['gomo_db']
+    mg = {d['hour']: d['avg_speed'] for d in db.hourly_stats.aggregate([
+        {'$match': {'month': {'$in': [6, 7, 8]}}},
+        {'$group': {'_id': '$hour', 'n': {'$sum': '$n'}, 's': {'$sum': 
+'$sum_speed'}}},
+        {'$project': {'_id': 0, 'hour': '$_id', 'avg_speed': {'$divide': 
+['$s', '$n']}}}])}
+    sp = {r.hour: r.a for r in c.filter('month IN (6, 7, 
+8)').groupBy('hour').agg(F.avg('speed').alias('a')).collect()}
+    check('Mongo == Spark (M2)', set(mg) == set(sp) and all(abs(mg[h] - 
+sp[h]) < 1e-9 for h in sp))
+except Exception as e:
+    check('Mongo == Spark (M2)', False, f'could not run: {type(e).__name__}')
+with open('reports/validation_report.csv', 'w', newline='') as f:
+    csv.writer(f).writerows([('test', 'result', 'detail')] + rows)
+print(sum(r[1] == 'PASS' for r in rows), 'passed,', sum(r[1] == 'FAIL' for r 
+in rows), 'failed')
+Manual checks (include in the report): inspect 10 randomly chosen rows per congestion
+level and re-derive the level by hand from ref_speed , occ_crit  and the thresholds;
+confirm that every chart value appears in its source CSV; repeat each benchmark three
+times and report the spread; confirm the dashboard KPIs equal the corresponding Spark
+query for the same month filter.
+If a check fails: record it, find the cause (usually a type mismatch, a unit assumption such
+as occupancy scale, or a timestamp/DST issue), fix upstream, and rerun the pipeline from
+that stage. A documented failed-then-fixed test is good viva material.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 68 of 80
+23. Complete Implementation Roadmap
+23.1 Dependencies and the real execution order
+The phases are numbered as in your brief, but the scripts in this guide write to HDFS and
+need Spark, so the practical execution order is 1 → 2 → 5 → 6 → 3 → 4 → 7 → 8 → 10 → 9 → 11
+→ 12 → 13 → 14 → 15 → 16. (If HDFS gives trouble, point the HDFS_*  settings to local
+file:///  folders, finish everything, and migrate to HDFS later.) MongoDB (9) needs the
+congestion table from Phase 10, so run 10 first.
+flowchart LR
+  P1[1 Environment] --> P2[2 Inspection]
+  P2 --> P5[5 HDFS]
+  P5 --> P6[6 Spark]
+  P6 --> P3[3 Extraction]
+  P3 --> P4[4 Cleaning]
+  P4 --> P7[7 Parquet]
+  P7 --> P8[8 Basic and advanced queries]
+  P7 --> P10[10 Congestion]
+  P10 --> P9[9 MongoDB]
+  P10 --> P11[11 Statistics and temporal]
+  P10 --> P12[12 Geography]
+  P8 --> P13[13 Dashboard]
+  P11 --> P13
+  P12 --> P13
+  P9 --> P13
+  P13 --> P14[14 Benchmarks]
+  P14 --> P15[15 Testing]
+  P15 --> P16[16 Documentation and demo]
+Suggested schedule for a small team (a suggestion, adjust to your deadline): week 1
+phases 1–7; week 2 phases 8–10; week 3 phases 11–14; week 4 phases 15–16 and viva
+rehearsal.
+23.2 Phases
+Phase 1: Environment setup. Objective: a reproducible toolchain. Tasks: install WSL2
+Ubuntu (Windows) or use Linux; Java 11; Python 3.10 or 3.11 (use a version your PySpark
+release supports); virtualenv; pip install -r requirements.txt  ( pyspark==3.5.3
+pandas pyarrow pymongo plotly seaborn matplotlib scipy streamlit ); create the
+folder structure (§24); git init  and ignore data/ . Files: requirements.txt ,
+config/settings.py . Validation: java -version , python -c 'import pyspark' ,
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 69 of 80
+spark-submit --version . Common errors: JAVA_HOME  unset; Python/PySpark version
+mismatch ( Python worker failed to connect ); install in the wrong venv. Done when: a
+3-line PySpark job ( spark.range(10).count() ) runs.
+Phase 2: Dataset inspection. Objective: replace every assumption with a verified fact.
+Tasks: run inspect_01 – inspect_04 ; save outputs to reports/ ; fill the data dictionary
+(§4.4); decide timezone, units (occupancy scale, flow per 15 min or hour), 2024 filter
+method, metadata key and coordinates. Validation: each table row in §4.2 has a value or an
+explicit 'unknown'. Common errors: wrong delimiter, header missing, timestamp format
+not parsed (set TS_FORMAT ), several timestamp columns. Done when:
+config/settings.py  matches the real schema.
+Phase 5: HDFS installation and configuration. Follow §11 exactly. Validation: jps  shows
+NameNode and DataNode; hdfs dfs -ls /  works; http://localhost:9870  loads.
+Common errors: see §11.5. Done when: /gomo/{raw2024,clean,dim,results}  exist.
+Phase 6: Spark installation and integration. Tasks: pip install pyspark ; test
+spark.read.csv('hdfs://localhost:9000/gomo/dim/metadata.csv') ; tune
+get_spark()  memory to your RAM. Validation: a job reading from HDFS prints rows;
+Spark UI at http://localhost:4040  while a job runs. Common errors:
+UnknownHostException , 'Connection refused' (HDFS down), OutOfMemoryError  (lower
+driver memory or raise it within RAM). Done when: read and write to HDFS from PySpark
+both work.
+Phase 3: 2024 data extraction. Files: src/etl/extract_2024.py . Command: python
+src/etl/extract_2024.py . Expected output: row count, min/max timestamps in 2024, 12
+monthly counts (all yours to record). Validation: equals the 2024 count from Phase 2.
+Common errors: all-null ts  (wrong format), count 0 (timezone shift pushed rows outside
+the range, or wrong path), very slow reading of one big .gz  (repartition after reading).
+Done when: reports/extraction_report.md  holds the numbers.
+Phase 4: Data cleaning and validation. Files: src/etl/clean_validate.py ,
+src/etl/verify_clean.py . Validation: duplicates = 0, valid share reported, schema
+equals the §10.1 contract. Common errors: ambiguous column names after the metadata
+join (rename metadata columns), long runtime on the de-duplication window (raise
+shuffle_parts ), Parquet column cannot be converted  (mixed types: cast earlier).
+Done when: verify_clean.py  passes and the data-quality report is written (nulls,
+duplicates, invalid, error and interpolation shares).
+Phase 7: Parquet conversion and storage. (Written by Phase 4.) Tasks: check partitions
+month=01..12 , file sizes (128–512 MB target), pruning with explain()  (§13.4). Common
+errors: thousands of small files (too many shuffle partitions at write; reduce via
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 70 of 80
+repartition('month')  plus maxRecordsPerFile ). Done when: hdfs dfs -du -h  and
+explain()  screenshots are saved.
+Phase 8: Analytical query implementation. Tasks: create queries/sql/*.sql  from §15
+groups A, B (except B09), E and F (except those needing congestion); run with the
+harness; paste outputs; run each Modified query; write interpretations. Validation:
+PySpark twin of at least five queries matches SQL (§22). Common errors: cannot
+resolve column  (use the clean-layer names), HAVING  using an alias (repeat the
+expression), division by zero (use NULLIF ). Done when: every query has output,
+interpretation, modified query and observation.
+Phase 10: Congestion identification. Tasks: build_baseline.py ; run T01–T03; plot T01; fill
+the decision record; set thresholds; build_congestion.py ; run C01–C10, B09, F03, F08,
+F11, F13 and D queries. Validation: level counts add to valid rows; rule checks in §22.
+Common errors: occ_crit  all null (occupancy scale or too few high-occupancy readings),
+everything 'normal' (ratio thresholds too low or ref_speed  inflated), no 'heavy' at all
+(occupancy scale mismatch, see OCC_MAX ). Done when: the decision record is complete.
+Phase 9: MongoDB integration. Tasks: start MongoDB; python
+src/mongo/export_to_mongo.py ; run M1–M6 in mongosh ; save screenshots. Validation:
+document counts equal the Spark result table sizes; M2 equals the Spark SQL twin.
+Common errors: ServerSelectionTimeoutError  (Mongo not running or Docker port),
+$setWindowFields  unsupported (version below 5.0). Done when: validate_all.py
+reports the Mongo check as PASS.
+Phase 11: Statistical and temporal analysis. Tasks: E01–E08, B-group plots; write the
+interpretation checklist (§17). Done when: all figures exist in reports/figures/ .
+Phase 12: Geographical hotspot analysis. Tasks: if coordinates exist, D01–D05 and maps;
+otherwise write the limitation and the alternative (§19). Done when: either maps or the
+documented alternative exist.
+Phase 13: Visualization and dashboard. Tasks: export_dashboard_data.py , streamlit
+run dashboard/app.py ; check each tab with a month filter. Common errors:
+px.scatter_map  missing (upgrade Plotly), empty tables (run Phase 10 first). Done when:
+dashboard KPIs match Spark output for one tested filter.
+Phase 14: Performance benchmarking. Tasks: run bench.py  on an otherwise idle
+machine; record hardware; capture explain()  plans; fill the table in §21.2. Done when:
+every claim in your report has a number from reports/benchmarks.csv .
+Phase 15: Testing and validation. Tasks: python src/validation/validate_all.py ;
+manual checks (§22.2). Done when: all tests PASS or each failure is explained and fixed.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 71 of 80
+Phase 16: Final documentation and demonstration. Tasks: assemble the report (§25),
+rehearse the demo and viva (§26). Done when: the evidence checklist is complete.
+23.3 One-command pipeline run_pipeline.sh
+#!/usr/bin/env bash
+set -e
+export PYTHONPATH=.
+python src/etl/extract_2024.py
+python src/etl/clean_validate.py
+python src/etl/verify_clean.py
+python src/spark_apps/build_baseline.py
+echo 'STOP: choose T_MODERATE and T_HEAVY from queries T01-T03, edit 
+config/settings.py, then continue'; read -p 'Continue? [Enter]'
+python src/spark_apps/build_congestion.py
+python src/mongo/export_to_mongo.py
+python src/spark_apps/export_dashboard_data.py
+python src/validation/validate_all.py
+24. Project Directory Structure
+gomo-traffic-bda/
+├ ── README.md                      how to set up and run, with the execution 
+order
+├ ── requirements.txt               pinned Python packages
+├ ── run_pipeline.sh                one-command pipeline (section 23.3)
+├ ── config/
+│   ├ ── settings.py                single source of schema names, paths, 
+thresholds
+│   └── hadoop/                    copies of core-site.xml and hdfs-site.xml 
+used
+├ ── data/                          git-ignored
+│   ├ ── raw/                       original GO-MO files (read-only)
+│   ├ ── extracted_2024/            optional CSV copies for benchmarks / 
+fallback
+│   └── processed/                 local fallback for HDFS outputs
+├ ── scripts/inspect/
+│   ├ ── inspect_01_files.py        directory, formats, sizes, headers
+│   ├ ── inspect_02_spark.py        schema, range, 2024 count, sensors, nulls, 
+duplicates
+│   ├ ── inspect_03_quality.py      error/interpolated shares, invalid values
+│   └── inspect_04_metadata.py     join coverage and coordinates
+├ ── src/
+│   ├ ── common.py                  get_spark(), timed()
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 72 of 80
+│   ├ ── etl/                       extract_2024.py, extract_2024_chunked.py, 
+clean_validate.py, verify_clean.py
+│   ├ ── hdfs/                      setup_hdfs.sh, hdfs_report.sh (du, fsck, 
+ls)
+│   ├ ── spark_apps/                views.py, run_query.py, build_baseline.py, 
+build_congestion.py, export_dashboard_data.py
+│   ├ ── mongo/                     export_to_mongo.py, pipelines.js (M1-M6)
+│   ├ ── stats/                     plot_stats.py
+│   ├ ── viz/                       plot_temporal.py, plot_geo.py
+│   ├ ── benchmark/                 bench.py
+│   └── validation/                validate_all.py
+├ ── queries/
+│   ├ ── sql/                       A01..A10, B01..B10, C01..C10, D01..D05, 
+E01..E08, F01..F13, T01..T03 (.sql)
+│   └── pyspark/                   DataFrame twins of key queries
+├ ── dashboard/
+│   ├ ── app.py                     Streamlit application
+│   └── data/                      small exported Parquet tables
+├ ── reports/
+│   ├ ── inspect_*.txt              inspection outputs
+│   ├ ── query_outputs/             CSV output and timings of every query
+│   ├ ── figures/                   PNG/HTML charts
+│   ├ ── benchmarks.csv, validation_report.csv
+│   ├ ── observations.md            findings shown in the dashboard
+│   └── final_report.docx          final submission (export from this guide)
+└── screenshots/                   numbered evidence images (section 25)
+25. Documentation and Evidence Collection
+25.1 Mapping the rubric to evidence
+Criterion (marks) What earns the 'Excellent'
+band
+Evidence in your folder
+Query formulation
+(5)
+Relevant, correct queries
+covering all objectives O1–
+O10; variety of SQL features
+queries/sql/*  plus the objective-
+to-query map (§3, §15)
+Execution and
+correctness (5)
+Every query runs; results
+verified
+reports/query_outputs/ ,
+validation_report.csv , SQL-vs-
+PySpark and Mongo-vs-Spark
+checks
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 73 of 80
+25.2 Screenshot checklist (name files NN_topic.png )
+Criterion (marks) What earns the 'Excellent'
+band
+Evidence in your folder
+Result analysis (4) Meaningful interpretation;
+modified queries with
+explanation of what changed
+Filled evidence block under every
+query (§15.1)
+Documentation (3) Code, outputs, screenshots,
+graphs, observations,
+interpretations
+This guide filled in, screenshots/ ,
+reports/figures/
+Viva (3) Can explain and modify
+queries live
+§26 plus rehearsal
+# Capture
+01 inspect_01  and inspect_02  outputs (schema,
+2024 count, range)
+02 HDFS web UI (9870) and hdfs dfs -ls -R /gomo ,
+du -h , fsck
+03 jps  showing NameNode/DataNode
+04 Spark UI (4040) job/stage view during a query, plus
+an Exchange  stage
+05 verify_clean.py  output
+06 Each query output (harness output)
+07 explain()  with PartitionFilters  and pruned
+ReadSchema
+08 T01 histogram and threshold decision record
+09 mongosh  pipelines M1–M6 results
+10 All figures in reports/figures/
+11 Dashboard, one screenshot per tab and with a
+filter applied
+12 benchmarks.csv  and the comparison table
+13 validate_all.py  summary
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 74 of 80
+25.3 Final report skeleton
+Use the 27 section titles of this guide as the report outline. Replace every [RUN & PASTE]
+with your output and delete the guidance text you do not use. Keep a short Deviations
+section: anything you did differently from this guide (for example, local file system
+instead of HDFS) with the reason.
+25.4 Ten-minute demo script
+1. (1 min) Problem and architecture diagram. 2. (1 min) Dataset facts you verified (rows,
+sensors, 2024 filter). 3. (2 min) HDFS layout and Parquet partitions, show explain()
+pruning. 4. (2 min) Run one Spark SQL query live (window function) and its modified
+version. 5. (1 min) Congestion rule and decision record. 6. (1 min) MongoDB pipeline. 7.
+(1 min) Dashboard with a month filter. 8. (1 min) Benchmark table and limitations.
+26. Viva Preparation
+Answers marked [yours] depend on numbers you measured; fill them in from your own
+outputs and never quote figures from memory.
+26.1 Dataset and scope
+Q1. What is the GO-MO dataset and which part do you use? A multi-year urban traffic-
+sensor dataset with 15-minute measurements from many sensors (per the project brief).
+We use only calendar year 2024, filtered with a half-open timestamp range. [yours:
+sensors, rows, size].
+Q2. How did you verify the schema instead of assuming it? inspect_01 – inspect_04
+read headers, types, samples, ranges and null counts; every column name lives in
+config/settings.py  so the pipeline follows the real schema.
+Q3. How many rows could 2024 have at most per sensor? 96 readings/day × 366 days
+(2024 is a leap year) = 35,136.
+Q4. Why filter 2024 early and write it to Parquet? The raw CSV is parsed once; every
+later query reads the small typed columnar subset, saving I/O and parsing time.
+Q5. How did you treat read errors and interpolated values? Both are kept in storage and
+flagged. Rows with read_error = 1 , nulls or impossible values have is_valid = false
+and are excluded from analytics. Interpolated rows stay valid but are excluded from
+baselines; F13 measures their effect. Deleting blindly would hide how much data was lost
+and break time continuity.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 75 of 80
+Q6. Why must the time zone matter? Hour-of-day and weekday analysis need local time.
+DST creates a 23-hour and a 25-hour day if timestamps are local, so duplicates or gaps
+appear on those dates. [yours: what the data shows].
+26.2 Hadoop and HDFS
+Q7. Describe HDFS architecture. A NameNode stores metadata (directory tree, file-to-
+block map); DataNodes store blocks (default 128 MB) and report to the NameNode;
+blocks are replicated for fault tolerance.
+Q8. What is different in your setup? Pseudo-distributed on one machine: replication 1, so
+no fault tolerance, no locality benefit and no network scale-out; it still exercises the real
+hdfs://  interface.
+Q9. Why is HDFS better than a normal folder for big data? It splits files into blocks
+readable in parallel, replicates them, and exposes locations so schedulers can run tasks
+near data (on a real cluster).
+Q10. What is the small-files problem? Each file/block consumes NameNode memory and
+each file costs a task; thousands of tiny Parquet files slow listing and scheduling. We
+partition by month, not sensor, and cap file size.
+Q11. Commands you used? hdfs dfs -mkdir/-put/-ls/-du/-get/-getmerge , hdfs
+fsck -blocks , hdfs dfsadmin -report , start-dfs.sh .
+26.3 Spark, PySpark, Spark SQL
+Q12. Explain Spark architecture. A driver builds the DAG and schedules tasks; executors
+run tasks on partitions and cache data; a cluster manager allocates resources (local mode
+here: one JVM, threads act as executors).
+Q13. What is lazy evaluation and why is it useful? Transformations only build a logical
+plan; execution starts at an action. This lets Catalyst optimise the whole plan (pushdown,
+pruning, join choice) before running.
+Q14. Transformations vs actions; narrow vs wide? Transformations return DataFrames
+( filter , select , groupBy ); actions return results or write ( count , show , collect ,
+write ). Narrow ones need no data movement; wide ones ( groupBy , join , window)
+shuffle.
+Q15. DataFrame vs RDD? DataFrames carry a schema and use the Catalyst optimizer and
+Tungsten execution; RDDs are untyped and unoptimised. We use DataFrames and SQL.
+Q16. What is a shuffle and how did you limit its cost? Redistribution of rows by key
+across partitions (disk + network). We filter and select first, broadcast the small metadata
+table, tune spark.sql.shuffle.partitions , and use AQE.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 76 of 80
+Q17. When do you cache? When a DataFrame is reused by several actions; call
+unpersist()  afterwards. Caching a once-used frame wastes memory. [yours:
+benchmark].
+Q18. SQL or DataFrame API? Both compile to the same plan; we use SQL for the query
+catalogue and PySpark twins to prove equivalence ( exceptAll ).
+Q19. What does explain()  show? The parsed/optimised/physical plans. We look for
+PartitionFilters , PushedFilters , ReadSchema , Exchange  (shuffle) and
+BroadcastHashJoin .
+Q20. What is AQE? Adaptive Query Execution re-optimises at runtime: coalesces small
+shuffle partitions, switches join strategies, handles skew.
+26.4 Parquet and storage
+Q21. Why Parquet over CSV? Columnar, typed, compressed; column pruning, predicate
+pushdown via row-group statistics, splittable. [yours: size and time comparison].
+Q22. What is partition pruning? With month=MM  folders, a filter on month  makes Spark
+skip other folders. Verified by PartitionFilters  in explain() .
+Q23. Why partition by month and not by sensor or day? Sensor × month would create
+tens of thousands of small files; day gives 366 small partitions; month gives 12 well-sized
+ones and matches month-based queries. year=2024  would add a level with one value and
+no pruning benefit.
+Q24. Why sort within partitions by sensor_id, ts ? Row-group min/max statistics
+become tight, so sensor-filtered queries skip row groups.
+26.5 MongoDB
+Q25. What is MongoDB's role? Serving layer for small pre-aggregated documents and
+metadata, never raw rows. It supports millisecond lookups, nested documents and an
+independent aggregation engine to cross-check Spark.
+Q26. Why store sums and counts rather than averages? An average of averages is wrong
+for unequal group sizes; sums and counts re-aggregate exactly, so Mongo and Spark
+results match.
+Q27. Explain $match , $group , $unwind , $lookup . $match  filters (put early, uses
+indexes); $group  aggregates by key; $unwind  turns an array into one document per
+element; $lookup  is a left join to another collection.
+Q28. Why not put everything in MongoDB? Tens of millions of rows would duplicate
+storage, and Mongo is not a columnar scan engine; Spark+Parquet is the better analytical
+layer.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 77 of 80
+26.6 Congestion and statistics
+Q29. How do you define congestion without ML? A rule on observed data: speed_ratio =
+speed / the sensor's P85 speed, plus occupancy relative to the sensor's critical occupancy
+(where mean flow peaks). Heavy = low ratio and occupancy at/above critical; moderate =
+low ratio. Thresholds come from T01–T03 evidence. [yours: values and decision record].
+Q30. Why not simply flag each sensor's slowest 10% of readings? Every sensor would be
+congested exactly 10% of the time, making rankings meaningless. We use percentiles
+only to set the reference speed.
+Q31. Why exclude flow = 0  from congestion? With no vehicles speed is undefined; a
+zero speed there is an empty road, not a jam.
+Q32. Limitations of the method? Reference speed from the same year; chronically
+congested sensors understate free-flow; mean speed hides short stop-and-go;
+occupancy depends on detector setup; no incident/weather data; thresholds not
+calibrated to ground truth.
+Q33. Is this prediction? No. It is retrospective rule-based labelling; no model is fitted and
+nothing is forecast. The 7-day moving average is historical smoothing.
+Q34. Pearson vs Spearman; limits of correlation? Pearson measures linear association,
+Spearman monotonic association via ranks. Neither implies causation; flow–speed is non-
+monotonic across regimes; time series are autocorrelated, so we report effect sizes, not
+p-values.
+Q35. Why compute within-sensor correlations (E03)? Pooled correlations can reflect
+differences between sensors rather than relationships within a sensor.
+Q36. What is eta² in E04? Between-hour sum of squares divided by total sum of squares:
+the share of speed variance associated with the hour of day.
+Q37. Difference between ROW_NUMBER, RANK, DENSE_RANK? ROW_NUMBER is
+unique even with ties; RANK gives ties the same rank and skips the next numbers;
+DENSE_RANK gives ties the same rank without gaps.
+Q38. How did you detect congestion episodes? Gaps-and-islands: flag a start when a
+congested reading is not the 15-minute successor of a congested reading, take a running
+sum as the episode id, and group. Missing readings end an episode, so durations are lower
+bounds.
+26.7 Performance, testing, limitations
+Q39. Why would Pandas struggle? It needs all data in RAM with large overhead and
+works mostly single-threaded; we estimate memory by extrapolating a 1M-row sample.
+[yours].
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 78 of 80
+Q40. Do your benchmarks prove cluster speed-ups? No. Local mode shares one disk,
+memory and CPU set; they demonstrate pruning, pushdown, columnar I/O and parallel
+tasks only.
+Q41. How did you validate correctness? Count reconciliation, date and sensor checks,
+duplicate checks, aggregation consistency, SQL vs DataFrame equality, Mongo vs Spark
+equality, rule checks on congestion labels, dashboard vs Spark totals ( validate_all.py ).
+Q42. What would you do with more time or a cluster? Larger history, true multi-node
+HDFS/YARN or Kubernetes, calibrate thresholds against known incidents, add
+weather/event data (see §27).
+26.8 Live modified-query exercises (practise without notes)
+For each exercise be ready to say what changes in the output and why.
+# Task Hint
+X1 Show the busiest hour for July only B02 plus WHERE month = 7
+X2 Average speed per sensor only on
+weekday mornings 7–9
+A09 with WHERE NOT is_weekend AND hour
+BETWEEN 7 AND 9
+X3 Top 5 sensors by heavy-congestion
+share, minimum 3,000 readings
+C03 ordered by pct_heavy , HAVING
+COUNT(*) >= 3000
+X4 Month with the largest drop in
+average speed vs the previous month
+F12 ordered by pct_change  ascending
+X5 Rank sensors within each month by
+congestion with DENSE_RANK
+F11 with DENSE_RANK()  instead of
+ROW_NUMBER()
+X6 14-day moving average instead of 7 F09 ROWS BETWEEN 13 PRECEDING AND
+CURRENT ROW
+X7 Change T_MODERATE  and report the
+effect
+Edit settings, rerun build_congestion.py ,
+rerun C05
+X8 Express B01 in the DataFrame API groupBy('hour').agg(...)  as in §15
+PySpark twin
+X9 MongoDB: weekend-only hourly
+average speed
+M2 with $match  on day_type: 'weekend'
+X10 Show the explain()  for a one-month
+query and name the pruning
+§13.4
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 79 of 80
+27. Limitations and Future Scope
+27.1 Limitations (state in the report)
+Dataset: single year; units, timezone and coordinates are only as good as the dataset
+documentation; interpolation and sensor errors reduce effective coverage.
+Congestion method: descriptive, relies on per-sensor reference speeds from the
+same year; thresholds are evidence-guided choices, not ground truth; speed averages
+can mask short disruptions.
+Statistics: correlations are descriptive; temporal autocorrelation invalidates naive
+significance tests; one year cannot separate seasonality from one-off events.
+Geography: hotspots are sensors, not verified road segments; sensor placement is
+non-random; maps exist only if coordinates exist.
+Infrastructure: single-node pseudo-distributed HDFS and Spark local mode give no
+fault tolerance or true scale-out; benchmark times depend on hardware and file-
+system caches.
+MongoDB: holds summaries only; it cannot answer questions that need raw rows.
+27.2 Future scope (outside this project's rules, listed for completeness)
+Multi-year trend comparison with the same pipeline; a real multi-node cluster (YARN or
+Kubernetes) and an object store; streaming ingestion for live sensors; enrichment with
+weather, event and incident data to explain congestion; validation of thresholds against
+known incident logs; automated refresh and scheduling of the dashboard tables.
+Modelling approaches are deliberately not part of this project.
+Smart Urban Traﬃc Congestion Analysis Using Big Data Analytics (GO-MO Dataset, 2024)
+Page 80 of 80

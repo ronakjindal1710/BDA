@@ -1,0 +1,20 @@
+{
+  "min_base": 2000,
+  "sensors": 401,
+  "missing_occ_crit": 0,
+  "ref_speed": {
+    "min": 30.0,
+    "mean": 73.63341645885286,
+    "max": 106.0
+  },
+  "occ_crit": {
+    "min": 3.0,
+    "mean": 14.351620947630924,
+    "max": 82.0
+  },
+  "n_base": {
+    "min": 2004,
+    "mean": 30835,
+    "max": 35113
+  }
+}

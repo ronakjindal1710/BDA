@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- Template for the pseudo-distributed HDFS setup described in guide §11.
+     Replace YOUR_USER, then copy to $HADOOP_HOME/etc/hadoop/core-site.xml. -->
+<configuration>
+  <property>
+    <name>fs.defaultFS</name>
+    <value>hdfs://localhost:9000</value>
+  </property>
+  <property>
+    <name>hadoop.tmp.dir</name>
+    <value>/home/YOUR_USER/hadoopdata/tmp</value>
+  </property>
+</configuration>

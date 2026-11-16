@@ -1,0 +1,22 @@
+{
+  "source": "C:\\Users\\agroeye\\Desktop\\BDA_traffic\\data\\raw\\traffic_data_2024.csv",
+  "rows": 166337089,
+  "min_ts": "2024-01-01 00:00:00",
+  "max_ts": "2024-12-31 23:45:00",
+  "months": {
+    "1": 14080624,
+    "2": 13188212,
+    "3": 14097548,
+    "4": 13645320,
+    "5": 14125288,
+    "6": 13665130,
+    "7": 14096247,
+    "8": 14082652,
+    "9": 13604466,
+    "10": 14063600,
+    "11": 13604080,
+    "12": 14083922
+  },
+  "all_12_months": true,
+  "storage": "file:///C:/Users/agroeye/Desktop/BDA_traffic/data/lake/raw2024"
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!-- Template for the pseudo-distributed HDFS setup described in guide §11.
+     Replace YOUR_USER, then copy to $HADOOP_HOME/etc/hadoop/hdfs-site.xml.
+     Replication is 1 on a single machine: the real hdfs:// API works, but
+     there is no fault tolerance and no cross-machine scale-out. -->
+<configuration>
+  <property>
+    <name>dfs.replication</name>
+    <value>1</value>
+  </property>
+  <property>
+    <name>dfs.namenode.name.dir</name>
+    <value>file:///home/YOUR_USER/hadoopdata/namenode</value>
+  </property>
+  <property>
+    <name>dfs.datanode.data.dir</name>
+    <value>file:///home/YOUR_USER/hadoopdata/datanode</value>
+  </property>
+  <property>
+    <name>dfs.blocksize</name>
+    <value>134217728</value>
+  </property>
+</configuration>
