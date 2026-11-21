@@ -12,7 +12,7 @@ import sys
 sys.path.append(".")
 from config.settings import (BASE_STR, STORAGE, HDFS_URI, LAKE_LOCAL,  # noqa: E402
                              HDFS_CLEAN, HDFS_RAW24, HDFS_CONG, HDFS_RESULTS,
-                             REPORTS)
+                             REPORTS, local_path)
 
 
 def human(n):
@@ -45,9 +45,7 @@ def main():
 
     for label, uri in [("raw2024", HDFS_RAW24), ("clean", HDFS_CLEAN),
                        ("congestion", HDFS_CONG), ("results", HDFS_RESULTS)]:
-        root = uri.replace("file:///", "").replace("/", os.sep)
-        if os.name == "nt" and root.startswith(os.sep) and len(root) > 2 and root[2] == ":":
-            root = root[1:]
+        root = local_path(uri)
         if not os.path.isdir(root):
             out.append(f"## {label}\n\n_missing: {root}_\n")
             continue
@@ -64,9 +62,7 @@ def main():
         out.append("")
 
     # Partition directory names, equivalent to `hdfs dfs -ls /gomo/clean`.
-    clean_root = HDFS_CLEAN.replace("file:///", "").replace("/", os.sep)
-    if os.name == "nt" and clean_root.startswith(os.sep) and len(clean_root) > 2 and clean_root[2] == ":":
-        clean_root = clean_root[1:]
+    clean_root = local_path(HDFS_CLEAN)
     if os.path.isdir(clean_root):
         parts = sorted(p for p in os.listdir(clean_root) if p.startswith("month="))
         out.append(f"## clean partitions ({len(parts)})\n")

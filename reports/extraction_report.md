@@ -1,7 +1,7 @@
 # 2024 Extraction Report
 
-- Source: `C:\Users\agroeye\Desktop\BDA_traffic\data\raw\traffic_data_2024.csv`
-- Output: `file:///C:/Users/agroeye/Desktop/BDA_traffic/data/lake/raw2024` (Snappy Parquet, 48 partitions)
+- Source: `/Users/ishanthg/Desktop/bda/BDA/data/raw/traffic_data_2024.csv`
+- Output: `file:///Users/ishanthg/Desktop/bda/BDA/data/lake/raw2024` (Snappy Parquet, 48 partitions)
 - Rows: **166,337,089**
 - Timestamp range: **2024-01-01 00:00:00 .. 2024-12-31 23:45:00**
 - All 12 months present: **True**

@@ -15,6 +15,7 @@ function Run($script) {
 Run "src/etl/extract_2024.py"
 Run "src/etl/clean_validate.py"
 Run "src/etl/verify_clean.py"
+Run "src/spark_apps/speed_availability.py"
 Run "src/spark_apps/build_baseline.py"
 
 Write-Host "T01-T03 evidence" -ForegroundColor Cyan
@@ -25,6 +26,7 @@ if ($env:SKIP_PROMPT -ne "1") { Read-Host "Press Enter to continue" | Out-Null }
 
 Run "src/spark_apps/build_congestion.py"
 Run "src/spark_apps/congestion_report.py"
+Run "src/spark_apps/stuck_sensors.py"
 python src/spark_apps/run_query.py queries/sql/A*.sql queries/sql/B*.sql
 python src/spark_apps/run_query.py queries/sql/C*.sql queries/sql/D*.sql
 python src/spark_apps/run_query.py queries/sql/E*.sql queries/sql/F*.sql
@@ -42,4 +44,5 @@ Run "src/benchmark/pandas_memory.py"
 if ($env:RUN_BENCH -eq "1") { Run "src/benchmark/bench.py" }
 
 Run "src/validation/validate_all.py"
+Run "src/report/build_report.py"
 Write-Host "Pipeline complete. Start the dashboard with: streamlit run dashboard/app.py" -ForegroundColor Green

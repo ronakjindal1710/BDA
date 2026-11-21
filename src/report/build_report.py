@@ -22,7 +22,8 @@ sys.path.append(".")
 from config.settings import (REPORTS, FIGURES, QUERY_OUTPUTS,  # noqa: E402
                              T_MODERATE, T_HEAVY, OCC_MAX, YEAR,
                              STORAGE, HDFS_URI, RAW_TRAFFIC_PATH,
-                             RAW_META_PATH)
+                             RAW_META_PATH, MASTER, DRIVER_MEMORY,
+                             SHUFFLE_PARTS)
 
 R = Path(REPORTS)
 F = Path(FIGURES)
@@ -230,8 +231,8 @@ para(doc,
      "This project analyses one full calendar year (2024) of 15-minute traffic-sensor measurements from the "
      "GO-MO urban mobility dataset for Madrid. The raw release is a 6.35 GB CSV; the pipeline parses it once with "
      "an explicit schema, restricts it to 2024, validates and de-duplicates it, joins sensor metadata, and writes a "
-     "month-partitioned Parquet lake. Spark SQL and the DataFrame API then answer 59 analytical queries plus their "
-     f"modified variants (118 SQL files in total), and a rule-based, per-sensor congestion classifier labels every usable reading. "
+     "month-partitioned Parquet lake. Spark SQL and the DataFrame API then answer 60 analytical queries plus their "
+     f"modified variants (120 SQL files in total), and a rule-based, per-sensor congestion classifier labels every usable reading. "
      "Small additive summaries are exported to MongoDB and to a Streamlit dashboard.")
 para(doc,
      "The project is deliberately a Big Data project rather than a Pandas exercise: the full 2024 population is "
@@ -347,7 +348,7 @@ h1(doc, "6. Technology Selection and Justification")
 table(doc, ["Technology", "Role in this project", "Why it is appropriate"], [
     ("Python 3.12", "All ETL, analysis drivers and report generation", "Reproducible, readable, integrates the whole stack"),
     ("Apache Spark 3.5 / PySpark", "Distributed-style processing of 166.3M rows", "Partitioned parallel scans, spill-to-disk, Catalyst/AQE optimisation"),
-    ("Spark SQL", "Declarative analytical catalogue (118 files)", "Expressive joins, CTEs, window functions and percentiles at scale"),
+    ("Spark SQL", "Declarative analytical catalogue (120 files)", "Expressive joins, CTEs, window functions and percentiles at scale"),
     ("Parquet + Snappy", "Month-partitioned storage layer", "Column pruning, predicate pushdown, compact columnar files"),
     ("MongoDB 7.0", "Serving layer for small summaries", "Document aggregation pipelines and geospatial index"),
     ("Streamlit + Plotly", "Interactive dashboard", "Fast filtered views over additive Parquet tables, map support"),
@@ -493,7 +494,7 @@ para(doc,
 # --------------------------------------------------------------------------- #
 h1(doc, "12. Apache Spark and PySpark Implementation")
 para(doc,
-     "Spark runs in local[*] mode with a 48 GB driver, 96 shuffle partitions and AQE enabled. All jobs read Parquet; "
+     f"Spark runs in {MASTER} mode with a {DRIVER_MEMORY} driver, {SHUFFLE_PARTS} shuffle partitions and AQE enabled. All jobs read Parquet; "
      "no stage loads the dataset into Pandas. Temps view traffic (all clean rows), traffic_valid (is_valid), sensors, "
      "sensor_baseline, congestion, cong_eval and episodes define the analytical contract.")
 para(doc,
@@ -654,7 +655,7 @@ h2(doc, "16.2 Executed label distribution")
 if cong:
     order = ["normal", "moderate", "heavy", "no_speed", "no_traffic", "unknown"]
     rows = []
-    total = cong.get("valid_rows", 0)
+    total = cong.get("labeled_rows") or sum(levels.values())
     for k in order:
         v = levels.get(k, 0)
         rows.append((k, fmt(v), pct(100 * v / total if total else None, 3)))
@@ -884,7 +885,7 @@ phases = [
     ("1 Environment", "Bundled JDK 11, winutils, PySpark, MongoDB; 3-line smoke job", "Done"),
     ("2 Inspection", "inspect_01–04, schema, quality, metadata coverage", "Done"),
     ("5 HDFS", "Local Parquet fallback; HDFS templates, scripts and config switch", "Done (documented deviation)"),
-    ("6 Spark", "local[*], 48 GB driver, AQE, 36 logical cores", "Done"),
+    ("6 Spark", f"{MASTER}, {DRIVER_MEMORY} driver, AQE, {os.cpu_count()} logical cores", "Done"),
     ("3 Extraction", "Explicit schema, 2024 filter, 166,337,089 rows", "Done"),
     ("4 Cleaning", "Flags, dedup, metadata join, month partitions", "Done"),
     ("7 Parquet", "Snappy, month=01..12, sorted, file cap", "Done"),
@@ -919,7 +920,7 @@ code(doc, """BDA_traffic/
 │  ├─ validation/     validate_all
 │  ├─ hdfs/           setup_hdfs.sh, hdfs_report.sh, storage_report
 │  └─ report/         build_report.py
-├─ queries/sql/       118 SQL files (A,B,C,D,E,F,T)
+├─ queries/sql/       120 SQL files (A,B,C,D,E,F,T)
 ├─ queries/pyspark/   twins.py
 ├─ dashboard/         app.py, data/
 ├─ reports/           inspection, quality, outputs, figures, docx

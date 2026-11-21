@@ -13,7 +13,7 @@ import sys
 
 sys.path.append(".")
 from pyspark.sql import functions as F, Window  # noqa: E402
-from config.settings import REPORTS  # noqa: E402
+from config.settings import HDFS_CONG, REPORTS  # noqa: E402
 from src.common import get_spark, banner  # noqa: E402
 
 OUT = os.path.join(REPORTS, "stuck_sensors.md")
@@ -24,7 +24,7 @@ MIN_MONTHS = 3
 
 def main() -> None:
     spark = get_spark("stuck_sensors")
-    c = spark.read.parquet("data/lake/congestion")
+    c = spark.read.parquet(HDFS_CONG)
     m = (c.filter("speed > 0")
          .groupBy("sensor_id", "month")
          .agg(F.count("*").alias("n"),

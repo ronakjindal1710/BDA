@@ -38,8 +38,11 @@ PIPELINES = {
         {"$group": {"_id": "$meta.district", "sensors": {"$addToSet": "$sensor_id"},
                     "heavy": {"$sum": "$n_heavy"}, "n_eval": {"$sum": "$n_eval"}}},
         {"$project": {"sensors": {"$size": "$sensors"},
-                      "heavy_pct": {"$round": [{"$multiply": [
-                          {"$divide": ["$heavy", "$n_eval"]}, 100]}, 2]}}},
+                      "heavy_pct": {"$cond": [
+                          {"$gt": ["$n_eval", 0]},
+                          {"$round": [{"$multiply": [{"$divide": ["$heavy", "$n_eval"]}, 100]}, 2]},
+                          0.0
+                      ]}}},
         {"$sort": {"heavy_pct": -1}}]),
     "M5_weekday_weekend": ("hourly_stats", [
         {"$group": {"_id": "$day_type", "n": {"$sum": "$n"},

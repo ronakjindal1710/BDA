@@ -1,0 +1,8 @@
+# Pandas memory estimate (extrapolated)
+
+- Rows measured: 1,000,000
+- Deep memory of the sample: 200.36 MB
+- Bytes per row: 200.4
+- Extrapolated for 166,337,089 rows: **33.33 GB**
+
+This is an estimate: the 1M-row sample is read with compact dtypes and average string lengths may differ from the full file.  It shows why the full 2024 table is processed in Spark and only aggregates reach Pandas.

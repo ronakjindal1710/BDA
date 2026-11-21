@@ -62,7 +62,7 @@ raw2024 Parquet ──► clean Parquet, month=01..12
               ┌──────────────┴───────────────┐
               ▼                              ▼
       Spark SQL queries A–F,T          sensor baseline (P85 speed,
-      (118 files, CSV outputs)          critical occupancy)
+      (120 files, CSV outputs)          critical occupancy)
               │                              │
               │                    congestion labels + episodes
               │                              │
@@ -97,10 +97,27 @@ dashboard/app.py              Streamlit app (reads dashboard/data/*.parquet)
 reports/                      inspection, quality, query outputs, figures, benchmarks, validation
 ```
 
-## 5. How to run (Windows, executed configuration)
+## 5. How to run
 
-Prerequisites: Python 3.12, the bundled `tools/jdk-11*` and `tools/hadoop`,
-and the GO-MO files in `data/raw/`.
+Prerequisites: Python 3.12, Java 11 or 17 for Spark 3.5, and the GO-MO files in
+`data/raw/` (`traffic_data_2024.csv`, `traffic_sensors.csv`). On Windows the
+bundled `tools/jdk-11*` and `tools/hadoop` are detected automatically.
+
+### macOS / Linux
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/amazon-corretto-11.jdk/Contents/Home  # or JDK 17
+export GOMO_DRIVER_MEMORY=10g GOMO_SHUFFLE_PARTS=32 GOMO_MASTER='local[8]'  # size to the host
+SKIP_PROMPT=1 bash run_pipeline.sh
+```
+
+`run_pipeline.sh` auto-detects a JDK 11/17 when `JAVA_HOME` is unset. The
+memory/shuffle overrides are optional; the defaults (48 GB / 96) target a
+large workstation.
+
+### Windows (PowerShell)
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -122,9 +139,12 @@ python src/spark_apps/build_baseline.py
 python src/spark_apps/run_query.py queries/sql/T01.sql ... queries/sql/T03_mod.sql
 python src/viz/plot_thresholds.py
 python src/spark_apps/build_congestion.py
+python src/spark_apps/congestion_report.py
+python src/spark_apps/stuck_sensors.py
 python src/spark_apps/run_query.py queries/sql/A*.sql queries/sql/B*.sql
 ...
 python src/mongo/export_to_mongo.py
+python src/mongo/pipelines.py
 python src/spark_apps/export_dashboard_data.py
 streamlit run dashboard/app.py
 ```

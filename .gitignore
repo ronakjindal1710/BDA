@@ -1,4 +1,7 @@
 # Data and generated artefacts
+/
+*.sh
+
 data/
 reports/query_outputs/
 reports/figures/

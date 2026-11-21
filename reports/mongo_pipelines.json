@@ -1,0 +1,402 @@
+{
+  "M1_top10_july": [
+    {
+      "_id": "6b01b44284c252a34cacf69c",
+      "sensor_id": "6843",
+      "cong_pct": 100.0
+    },
+    {
+      "_id": "6b01b44284c252a34cacaa47",
+      "sensor_id": "1045",
+      "cong_pct": 72.83
+    },
+    {
+      "_id": "6b01b44284c252a34cacb120",
+      "sensor_id": "6881",
+      "cong_pct": 61.97
+    },
+    {
+      "_id": "6b01b44284c252a34cac72a0",
+      "sensor_id": "6704",
+      "cong_pct": 51.52
+    },
+    {
+      "_id": "6b01b44284c252a34cacad5f",
+      "sensor_id": "6705",
+      "cong_pct": 46.26
+    },
+    {
+      "_id": "6b01b44284c252a34cacfa35",
+      "sensor_id": "1031",
+      "cong_pct": 45.44
+    },
+    {
+      "_id": "6b01b44284c252a34cacb14e",
+      "sensor_id": "1016",
+      "cong_pct": 44.68
+    },
+    {
+      "_id": "6b01b44284c252a34cacefa8",
+      "sensor_id": "6887",
+      "cong_pct": 44.38
+    },
+    {
+      "_id": "6b01b44284c252a34cac6f45",
+      "sensor_id": "6808",
+      "cong_pct": 42.01
+    },
+    {
+      "_id": "6b01b44284c252a34cac6897",
+      "sensor_id": "10202",
+      "cong_pct": 40.08
+    }
+  ],
+  "M2_summer_hourly_speed": [
+    {
+      "hour": 0,
+      "avg_speed": 5.4950676159359775
+    },
+    {
+      "hour": 1,
+      "avg_speed": 5.225249171721992
+    },
+    {
+      "hour": 2,
+      "avg_speed": 4.784286226428622
+    },
+    {
+      "hour": 3,
+      "avg_speed": 4.393126079803966
+    },
+    {
+      "hour": 4,
+      "avg_speed": 4.381377447128263
+    },
+    {
+      "hour": 5,
+      "avg_speed": 4.934973568403229
+    },
+    {
+      "hour": 6,
+      "avg_speed": 5.63475927056135
+    },
+    {
+      "hour": 7,
+      "avg_speed": 5.632217638502026
+    },
+    {
+      "hour": 8,
+      "avg_speed": 5.427336371536492
+    },
+    {
+      "hour": 9,
+      "avg_speed": 5.470449724493413
+    },
+    {
+      "hour": 10,
+      "avg_speed": 5.603986191847959
+    },
+    {
+      "hour": 11,
+      "avg_speed": 5.590058830412845
+    },
+    {
+      "hour": 12,
+      "avg_speed": 5.622308430953919
+    },
+    {
+      "hour": 13,
+      "avg_speed": 5.626947733848523
+    },
+    {
+      "hour": 14,
+      "avg_speed": 5.525762935675406
+    },
+    {
+      "hour": 15,
+      "avg_speed": 5.45229057880689
+    },
+    {
+      "hour": 16,
+      "avg_speed": 5.597314735569256
+    },
+    {
+      "hour": 17,
+      "avg_speed": 5.62385245845217
+    },
+    {
+      "hour": 18,
+      "avg_speed": 5.5589683197077715
+    },
+    {
+      "hour": 19,
+      "avg_speed": 5.604097305557532
+    },
+    {
+      "hour": 20,
+      "avg_speed": 5.663765643526361
+    },
+    {
+      "hour": 21,
+      "avg_speed": 5.727911592448761
+    },
+    {
+      "hour": 22,
+      "avg_speed": 5.716387080046441
+    },
+    {
+      "hour": 23,
+      "avg_speed": 5.685684178403109
+    }
+  ],
+  "M3_slowest_hour": [
+    {
+      "_id": "6786",
+      "slowest_hour": 3,
+      "speed_then": 36.973
+    },
+    {
+      "_id": "6843",
+      "slowest_hour": 0,
+      "speed_then": 56.981
+    },
+    {
+      "_id": "6715",
+      "slowest_hour": 8,
+      "speed_then": 60.852
+    },
+    {
+      "_id": "1044",
+      "slowest_hour": 3,
+      "speed_then": 43.061
+    },
+    {
+      "_id": "3799",
+      "slowest_hour": 18,
+      "speed_then": 76.064
+    },
+    {
+      "_id": "6741",
+      "slowest_hour": 3,
+      "speed_then": 52.044
+    },
+    {
+      "_id": "3488",
+      "slowest_hour": 19,
+      "speed_then": 76.822
+    },
+    {
+      "_id": "6800",
+      "slowest_hour": 4,
+      "speed_then": 22.153
+    },
+    {
+      "_id": "6684",
+      "slowest_hour": 13,
+      "speed_then": 80.924
+    },
+    {
+      "_id": "6856",
+      "slowest_hour": 5,
+      "speed_then": 38.934
+    }
+  ],
+  "M4_congestion_by_district": [
+    {
+      "_id": 4.0,
+      "sensors": 210,
+      "heavy_pct": 3.75
+    },
+    {
+      "_id": 5.0,
+      "sensors": 338,
+      "heavy_pct": 1.87
+    },
+    {
+      "_id": 13.0,
+      "sensors": 201,
+      "heavy_pct": 1.7
+    },
+    {
+      "_id": 14.0,
+      "sensors": 118,
+      "heavy_pct": 1.24
+    },
+    {
+      "_id": 15.0,
+      "sensors": 427,
+      "heavy_pct": 1.15
+    },
+    {
+      "_id": 3.0,
+      "sensors": 157,
+      "heavy_pct": 0.98
+    },
+    {
+      "_id": 2.0,
+      "sensors": 252,
+      "heavy_pct": 0.97
+    },
+    {
+      "_id": 11.0,
+      "sensors": 363,
+      "heavy_pct": 0.86
+    },
+    {
+      "_id": 9.0,
+      "sensors": 295,
+      "heavy_pct": 0.84
+    },
+    {
+      "_id": 1.0,
+      "sensors": 159,
+      "heavy_pct": 0.66
+    },
+    {
+      "_id": 12.0,
+      "sensors": 151,
+      "heavy_pct": 0.48
+    },
+    {
+      "_id": 10.0,
+      "sensors": 267,
+      "heavy_pct": 0.46
+    },
+    {
+      "_id": 16.0,
+      "sensors": 345,
+      "heavy_pct": 0.31
+    },
+    {
+      "_id": 8.0,
+      "sensors": 495,
+      "heavy_pct": 0.29
+    },
+    {
+      "_id": 6.0,
+      "sensors": 239,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 18.0,
+      "sensors": 83,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 17.0,
+      "sensors": 129,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 20.0,
+      "sensors": 290,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 7.0,
+      "sensors": 134,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": null,
+      "sensors": 5,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 21.0,
+      "sensors": 44,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 19.0,
+      "sensors": 38,
+      "heavy_pct": 0.0
+    }
+  ],
+  "M5_weekday_weekend": [
+    {
+      "_id": "weekend",
+      "avg_speed": 5.555364437527658,
+      "avg_flow": 285.8128409756261
+    },
+    {
+      "_id": "weekday",
+      "avg_speed": 5.20285495845761,
+      "avg_flow": 376.7580549834872
+    }
+  ],
+  "M6_month_over_month": [
+    {
+      "_id": "6b01b43a84c252a34cac6373",
+      "month": 1,
+      "avg_speed": 5.378655377773031,
+      "change": null
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6378",
+      "month": 2,
+      "avg_speed": 5.345861364679306,
+      "change": -0.032794013093725205
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6375",
+      "month": 3,
+      "avg_speed": 5.381636083097571,
+      "change": 0.035774718418265294
+    },
+    {
+      "_id": "6b01b43a84c252a34cac637a",
+      "month": 4,
+      "avg_speed": 5.4054675888876185,
+      "change": 0.023831505790047558
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6372",
+      "month": 5,
+      "avg_speed": 5.420844233406073,
+      "change": 0.015376644518454441
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6379",
+      "month": 6,
+      "avg_speed": 5.42513814358151,
+      "change": 0.004293910175436899
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6374",
+      "month": 7,
+      "avg_speed": 5.4208805216533404,
+      "change": -0.004257621928169364
+    },
+    {
+      "_id": "6b01b43a84c252a34cac637c",
+      "month": 8,
+      "avg_speed": 5.4015094523481935,
+      "change": -0.019371069305146982
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6376",
+      "month": 9,
+      "avg_speed": 5.094783511687289,
+      "change": -0.30672594066090486
+    },
+    {
+      "_id": "6b01b43a84c252a34cac637d",
+      "month": 10,
+      "avg_speed": 5.041659745660591,
+      "change": -0.05312376602669744
+    },
+    {
+      "_id": "6b01b43a84c252a34cac6377",
+      "month": 11,
+      "avg_speed": 5.0993483440616,
+      "change": 0.057688598401008484
+    },
+    {
+      "_id": "6b01b43a84c252a34cac637b",
+      "month": 12,
+      "avg_speed": 5.2136187994765715,
+      "change": 0.11427045541497183
+    }
+  ]
+}

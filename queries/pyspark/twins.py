@@ -16,7 +16,8 @@ from config.settings import QUERY_OUTPUTS, REPORTS  # noqa: E402
 from src.common import get_spark, banner  # noqa: E402
 from src.spark_apps.views import load_views  # noqa: E402
 
-POS = F.when(F.col("speed") > 0, F.col("speed"))
+def pos():
+    return F.when(F.col("speed") > 0, F.col("speed"))
 
 
 def twin_a01(spark):
@@ -40,7 +41,7 @@ def twin_b01(spark):
     df = spark.table("traffic_valid").groupBy("hour").agg(
         F.count("*").alias("n"),
         F.round(F.avg("flow"), 2).alias("avg_flow"),
-        F.round(F.avg(POS), 2).alias("avg_speed"),
+        F.round(F.avg(pos()), 2).alias("avg_speed"),
         F.round(F.avg("occupancy"), 3).alias("avg_occ"))
     return sql, df
 
@@ -69,10 +70,8 @@ def twin_c05(spark):
     ce = spark.table("cong_eval")
     df = ce.groupBy("month").agg(
         F.count("*").alias("n"),
-        F.round(100 * F.avg(F.when(F.col("level").isin("moderate", "heavy"), 1.0)
-                            .otherwise(0.0)), 2).alias("pct_congested"),
-        F.round(100 * F.avg(F.when(F.col("level") == "heavy", 1.0)
-                            .otherwise(0.0)), 2).alias("pct_heavy"))
+        F.round(F.lit(100) * F.avg(F.expr("CASE WHEN level IN ('moderate','heavy') THEN 1.0 ELSE 0.0 END")), 2).alias("pct_congested"),
+        F.round(F.lit(100) * F.avg(F.expr("CASE WHEN level = 'heavy' THEN 1.0 ELSE 0.0 END")), 2).alias("pct_heavy"))
     return sql, df
 
 

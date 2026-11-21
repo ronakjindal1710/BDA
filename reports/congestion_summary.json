@@ -8,16 +8,22 @@
   "levels": {
     "normal": 11530422,
     "heavy": 315744,
-    "unknown": 148820817,
-    "no_speed": 7794,
     "no_traffic": 3979241,
-    "moderate": 1529428
+    "moderate": 1529428,
+    "no_speed": 7794,
+    "unknown": 148820817
   },
   "episodes": 459372,
+  "episodes_longer_than_1_day": 108,
   "sensors": 4769,
   "episode_duration_min": {
     "min": 15.0,
     "mean": 60.25090776103028,
     "max": 169905.0
-  }
+  },
+  "episode_duration_p50_p90_p99": [
+    15,
+    135,
+    330
+  ]
 }
