@@ -17,7 +17,21 @@ BASE = Path(__file__).resolve().parent.parent
 
 
 def _bootstrap_windows_toolchain() -> None:
+    if not os.environ.get("JAVA_HOME"):
+        for cand in [
+            "/Library/Java/JavaVirtualMachines/amazon-corretto-11.jdk/Contents/Home",
+            "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home",
+            "/usr/lib/jvm/java-11-openjdk-amd64",
+            "/usr/lib/jvm/java-17-openjdk-amd64",
+        ]:
+            if os.path.isdir(cand):
+                os.environ["JAVA_HOME"] = cand
+                os.environ["PATH"] = str(Path(cand) / "bin") + os.pathsep + os.environ.get("PATH", "")
+                break
+
     if os.name != "nt":
+        os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+        os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
         return
     jdk_dirs = sorted((BASE / "tools").glob("jdk-11*"))
     if jdk_dirs and not os.environ.get("JAVA_HOME"):

@@ -7,11 +7,11 @@
   "evaluable_pct": 8.0487,
   "levels": {
     "normal": 11530422,
-    "heavy": 315744,
     "no_traffic": 3979241,
+    "unknown": 148820817,
+    "heavy": 315744,
     "moderate": 1529428,
-    "no_speed": 7794,
-    "unknown": 148820817
+    "no_speed": 7794
   },
   "episodes": 459372,
   "episodes_longer_than_1_day": 108,

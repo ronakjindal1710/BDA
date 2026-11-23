@@ -1,0 +1,20 @@
+[project]
+name = "bda"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib==3.11.2",
+    "pandas==2.2.3",
+    "plotly==7.1.0",
+    "pyarrow==26.0.1",
+    "pymongo==4.20.0",
+    "pypdf==7.1.0",
+    "pyspark==3.5.3",
+    "python-docx==1.2.0",
+    "scipy==1.18.1",
+    "seaborn==0.13.2",
+    "setuptools>=70.0.0",
+    "streamlit==1.67.0",
+]

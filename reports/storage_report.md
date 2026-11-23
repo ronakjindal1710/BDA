@@ -18,53 +18,53 @@
 ## clean
 
 - path: `/Users/ishanthg/Desktop/bda/BDA/data/lake/clean`
-- total: **1.3 GB** in **74 files**
+- total: **1.4 GB** in **74 files**
 
 | subdirectory | files | size |
 |---|---:|---:|
-| month=5 | 6 | 110.8 MB |
-| month=1 | 6 | 110.1 MB |
-| month=7 | 6 | 109.7 MB |
-| month=3 | 6 | 109.6 MB |
-| month=10 | 6 | 108.9 MB |
-| month=12 | 6 | 107.4 MB |
-| month=8 | 6 | 107.0 MB |
-| month=11 | 6 | 106.4 MB |
-| month=6 | 6 | 106.0 MB |
-| month=9 | 6 | 105.2 MB |
-| month=4 | 6 | 105.2 MB |
-| month=2 | 6 | 103.0 MB |
+| month=7 | 6 | 126.2 MB |
+| month=1 | 6 | 125.3 MB |
+| month=6 | 6 | 124.8 MB |
+| month=3 | 6 | 122.0 MB |
+| month=5 | 6 | 120.4 MB |
+| month=12 | 6 | 119.9 MB |
+| month=10 | 6 | 119.6 MB |
+| month=8 | 6 | 119.1 MB |
+| month=11 | 6 | 118.4 MB |
+| month=4 | 6 | 117.6 MB |
+| month=9 | 6 | 117.1 MB |
+| month=2 | 6 | 115.4 MB |
 | (root) | 2 | 8.0 B |
 
 ## congestion
 
 - path: `/Users/ishanthg/Desktop/bda/BDA/data/lake/congestion`
-- total: **1.1 GB** in **74 files**
+- total: **1.2 GB** in **74 files**
 
 | subdirectory | files | size |
 |---|---:|---:|
-| month=1 | 6 | 99.3 MB |
-| month=3 | 6 | 99.2 MB |
-| month=7 | 6 | 99.0 MB |
-| month=5 | 6 | 98.9 MB |
-| month=10 | 6 | 97.6 MB |
-| month=12 | 6 | 97.4 MB |
-| month=8 | 6 | 97.1 MB |
-| month=6 | 6 | 94.9 MB |
-| month=4 | 6 | 94.9 MB |
-| month=9 | 6 | 94.7 MB |
-| month=11 | 6 | 94.2 MB |
-| month=2 | 6 | 92.1 MB |
+| month=7 | 6 | 101.9 MB |
+| month=1 | 6 | 101.9 MB |
+| month=3 | 6 | 101.6 MB |
+| month=5 | 6 | 101.1 MB |
+| month=8 | 6 | 100.7 MB |
+| month=12 | 6 | 100.3 MB |
+| month=10 | 6 | 100.0 MB |
+| month=6 | 6 | 99.8 MB |
+| month=4 | 6 | 98.2 MB |
+| month=9 | 6 | 97.8 MB |
+| month=11 | 6 | 96.7 MB |
+| month=2 | 6 | 94.8 MB |
 | (root) | 2 | 8.0 B |
 
 ## results
 
 - path: `/Users/ishanthg/Desktop/bda/BDA/data/lake/results`
-- total: **5.7 MB** in **38 files**
+- total: **6.5 MB** in **70 files**
 
 | subdirectory | files | size |
 |---|---:|---:|
-| episodes | 34 | 5.7 MB |
+| episodes | 66 | 6.5 MB |
 | sensor_baseline | 4 | 11.9 KB |
 | (root) | 0 | 0.0 B |
 

@@ -1,52 +1,52 @@
 {
   "M1_top10_july": [
     {
-      "_id": "6b01b44284c252a34cacf69c",
+      "_id": "6b03dbaca8dc808f533c298c",
       "sensor_id": "6843",
       "cong_pct": 100.0
     },
     {
-      "_id": "6b01b44284c252a34cacaa47",
+      "_id": "6b03dbaca8dc808f533b8f66",
       "sensor_id": "1045",
       "cong_pct": 72.83
     },
     {
-      "_id": "6b01b44284c252a34cacb120",
+      "_id": "6b03dbaca8dc808f533b90b9",
       "sensor_id": "6881",
       "cong_pct": 61.97
     },
     {
-      "_id": "6b01b44284c252a34cac72a0",
+      "_id": "6b03dbaca8dc808f533c24f6",
       "sensor_id": "6704",
       "cong_pct": 51.52
     },
     {
-      "_id": "6b01b44284c252a34cacad5f",
+      "_id": "6b03dbaca8dc808f533c262f",
       "sensor_id": "6705",
       "cong_pct": 46.26
     },
     {
-      "_id": "6b01b44284c252a34cacfa35",
+      "_id": "6b03dbaca8dc808f533bcdba",
       "sensor_id": "1031",
       "cong_pct": 45.44
     },
     {
-      "_id": "6b01b44284c252a34cacb14e",
+      "_id": "6b03dbaca8dc808f533b90c6",
       "sensor_id": "1016",
       "cong_pct": 44.68
     },
     {
-      "_id": "6b01b44284c252a34cacefa8",
+      "_id": "6b03dbaca8dc808f533c2875",
       "sensor_id": "6887",
       "cong_pct": 44.38
     },
     {
-      "_id": "6b01b44284c252a34cac6f45",
+      "_id": "6b03dbaca8dc808f533b8e6c",
       "sensor_id": "6808",
       "cong_pct": 42.01
     },
     {
-      "_id": "6b01b44284c252a34cac6897",
+      "_id": "6b03dbaca8dc808f533bcff3",
       "sensor_id": "10202",
       "cong_pct": 40.08
     }
@@ -151,54 +151,54 @@
   ],
   "M3_slowest_hour": [
     {
-      "_id": "6786",
+      "_id": "1006",
       "slowest_hour": 3,
-      "speed_then": 36.973
+      "speed_then": 56.288
     },
     {
-      "_id": "6843",
-      "slowest_hour": 0,
-      "speed_then": 56.981
+      "_id": "6745",
+      "slowest_hour": 3,
+      "speed_then": 44.741
     },
     {
-      "_id": "6715",
+      "_id": "6866",
       "slowest_hour": 8,
-      "speed_then": 60.852
+      "speed_then": 48.038
     },
     {
-      "_id": "1044",
-      "slowest_hour": 3,
-      "speed_then": 43.061
-    },
-    {
-      "_id": "3799",
-      "slowest_hour": 18,
-      "speed_then": 76.064
-    },
-    {
-      "_id": "6741",
-      "slowest_hour": 3,
-      "speed_then": 52.044
-    },
-    {
-      "_id": "3488",
-      "slowest_hour": 19,
-      "speed_then": 76.822
-    },
-    {
-      "_id": "6800",
+      "_id": "1037",
       "slowest_hour": 4,
-      "speed_then": 22.153
+      "speed_then": 34.715
     },
     {
-      "_id": "6684",
-      "slowest_hour": 13,
-      "speed_then": 80.924
+      "_id": "6780",
+      "slowest_hour": 4,
+      "speed_then": 57.814
     },
     {
-      "_id": "6856",
-      "slowest_hour": 5,
-      "speed_then": 38.934
+      "_id": "3705",
+      "slowest_hour": 8,
+      "speed_then": 34.95
+    },
+    {
+      "_id": "6889",
+      "slowest_hour": 4,
+      "speed_then": 38.485
+    },
+    {
+      "_id": "1020",
+      "slowest_hour": 8,
+      "speed_then": 50.778
+    },
+    {
+      "_id": "6818",
+      "slowest_hour": 19,
+      "speed_then": 43.492
+    },
+    {
+      "_id": "3817",
+      "slowest_hour": 18,
+      "speed_then": 42.985
     }
   ],
   "M4_congestion_by_district": [
@@ -273,28 +273,8 @@
       "heavy_pct": 0.29
     },
     {
-      "_id": 6.0,
-      "sensors": 239,
-      "heavy_pct": 0.0
-    },
-    {
       "_id": 18.0,
       "sensors": 83,
-      "heavy_pct": 0.0
-    },
-    {
-      "_id": 17.0,
-      "sensors": 129,
-      "heavy_pct": 0.0
-    },
-    {
-      "_id": 20.0,
-      "sensors": 290,
-      "heavy_pct": 0.0
-    },
-    {
-      "_id": 7.0,
-      "sensors": 134,
       "heavy_pct": 0.0
     },
     {
@@ -303,97 +283,117 @@
       "heavy_pct": 0.0
     },
     {
+      "_id": 19.0,
+      "sensors": 38,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 6.0,
+      "sensors": 239,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 17.0,
+      "sensors": 129,
+      "heavy_pct": 0.0
+    },
+    {
       "_id": 21.0,
       "sensors": 44,
       "heavy_pct": 0.0
     },
     {
-      "_id": 19.0,
-      "sensors": 38,
+      "_id": 7.0,
+      "sensors": 134,
+      "heavy_pct": 0.0
+    },
+    {
+      "_id": 20.0,
+      "sensors": 290,
       "heavy_pct": 0.0
     }
   ],
   "M5_weekday_weekend": [
     {
-      "_id": "weekend",
-      "avg_speed": 5.555364437527658,
-      "avg_flow": 285.8128409756261
-    },
-    {
       "_id": "weekday",
       "avg_speed": 5.20285495845761,
       "avg_flow": 376.7580549834872
+    },
+    {
+      "_id": "weekend",
+      "avg_speed": 5.555364437527658,
+      "avg_flow": 285.8128409756261
     }
   ],
   "M6_month_over_month": [
     {
-      "_id": "6b01b43a84c252a34cac6373",
+      "_id": "6b03dba3a8dc808f533b5db1",
       "month": 1,
       "avg_speed": 5.378655377773031,
       "change": null
     },
     {
-      "_id": "6b01b43a84c252a34cac6378",
+      "_id": "6b03dba3a8dc808f533b5db4",
       "month": 2,
       "avg_speed": 5.345861364679306,
       "change": -0.032794013093725205
     },
     {
-      "_id": "6b01b43a84c252a34cac6375",
+      "_id": "6b03dba3a8dc808f533b5db0",
       "month": 3,
       "avg_speed": 5.381636083097571,
       "change": 0.035774718418265294
     },
     {
-      "_id": "6b01b43a84c252a34cac637a",
+      "_id": "6b03dba3a8dc808f533b5dae",
       "month": 4,
       "avg_speed": 5.4054675888876185,
       "change": 0.023831505790047558
     },
     {
-      "_id": "6b01b43a84c252a34cac6372",
+      "_id": "6b03dba3a8dc808f533b5db3",
       "month": 5,
       "avg_speed": 5.420844233406073,
       "change": 0.015376644518454441
     },
     {
-      "_id": "6b01b43a84c252a34cac6379",
+      "_id": "6b03dba3a8dc808f533b5dac",
       "month": 6,
       "avg_speed": 5.42513814358151,
       "change": 0.004293910175436899
     },
     {
-      "_id": "6b01b43a84c252a34cac6374",
+      "_id": "6b03dba3a8dc808f533b5db5",
       "month": 7,
       "avg_speed": 5.4208805216533404,
       "change": -0.004257621928169364
     },
     {
-      "_id": "6b01b43a84c252a34cac637c",
+      "_id": "6b03dba3a8dc808f533b5dad",
       "month": 8,
       "avg_speed": 5.4015094523481935,
       "change": -0.019371069305146982
     },
     {
-      "_id": "6b01b43a84c252a34cac6376",
+      "_id": "6b03dba3a8dc808f533b5db2",
       "month": 9,
       "avg_speed": 5.094783511687289,
       "change": -0.30672594066090486
     },
     {
-      "_id": "6b01b43a84c252a34cac637d",
+      "_id": "6b03dba3a8dc808f533b5db6",
       "month": 10,
       "avg_speed": 5.041659745660591,
       "change": -0.05312376602669744
     },
     {
-      "_id": "6b01b43a84c252a34cac6377",
+      "_id": "6b03dba3a8dc808f533b5db7",
       "month": 11,
       "avg_speed": 5.0993483440616,
       "change": 0.057688598401008484
     },
     {
-      "_id": "6b01b43a84c252a34cac637b",
+      "_id": "6b03dba3a8dc808f533b5daf",
       "month": 12,
       "avg_speed": 5.2136187994765715,
       "change": 0.11427045541497183
