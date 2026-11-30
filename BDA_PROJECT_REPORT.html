@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BDA Project Report - GO-MO 2024</title>
+<style>
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        line-height: 1.6;
+        color: #1e293b;
+        max-width: 900px;
+        margin: 40px auto;
+        padding: 0 20px;
+        background: #f8fafc;
+    }
+    .document-card {
+        background: #ffffff;
+        padding: 48px;
+        border-radius: 12px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.06);
+        border: 1px solid #e2e8f0;
+    }
+    h1 {
+        color: #0f172a;
+        font-size: 26px;
+        border-bottom: 2px solid #2563eb;
+        padding-bottom: 12px;
+        margin-top: 0;
+    }
+    h2 {
+        color: #1e3a8a;
+        font-size: 20px;
+        margin-top: 32px;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 6px;
+    }
+    h3 {
+        color: #1e40af;
+        font-size: 16px;
+        margin-top: 24px;
+    }
+    p, li {
+        font-size: 14.5px;
+    }
+    code {
+        background: #f1f5f9;
+        color: #b91c1c;
+        padding: 2px 5px;
+        border-radius: 4px;
+        font-size: 13px;
+        font-family: "SFMono-Regular", Consolas, monospace;
+    }
+    pre {
+        background: #0f172a;
+        color: #f8fafc;
+        padding: 16px;
+        border-radius: 8px;
+        overflow-x: auto;
+        font-size: 13px;
+    }
+    pre code {
+        background: transparent;
+        color: #38bdf8;
+    }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 20px 0;
+        font-size: 14px;
+    }
+    th, td {
+        border: 1px solid #cbd5e1;
+        padding: 9px 12px;
+        text-align: left;
+    }
+    th {
+        background: #f1f5f9;
+        font-weight: 600;
+        color: #334155;
+    }
+    tr:nth-child(even) {
+        background: #f8fafc;
+    }
+    hr {
+        border: 0;
+        height: 1px;
+        background: #e2e8f0;
+        margin: 30px 0;
+    }
+    @media print {
+        body { background: #fff; margin: 0; padding: 0; }
+        .document-card { box-shadow: none; border: none; padding: 0; }
+    }
+</style>
+</head>
+<body>
+<div class="document-card">
+<h1>SMART URBAN TRAFFIC CONGESTION ANALYSIS USING BIG DATA ANALYTICS</h1><h2>End-to-End Analysis of the GO-MO Madrid 2024 Sensor Dataset</h2><p><strong>Course</strong>: Big Data Analytics (BDA)  </p><p><strong>Academic Evaluation</strong>: Project Report & Technical Defense  </p><p><strong>Dataset</strong>: GO-MO (Graph-augmented Open-source urban MObility) Madrid 2024  </p><p><strong>Scale</strong>: 166,337,089 Records | 4,810 Sensor Stations | Calendar Year 2024 (Leap Year)  </p><p><strong>Primary Tech Stack</strong>: Apache Spark 3.5.3 (PySpark & Spark SQL), Snappy Parquet Lake (HDFS-Ready), MongoDB 8.2 NoSQL Serving Layer, Python 3.12, Streamlit & Plotly.</p><hr><h2>1. Executive Summary</h2><p>Urban road networks in modern metropolises face chronic traffic congestion, causing economic losses, fuel waste, and increased carbon emissions. Analyzing such networks at scale requires ingesting, cleaning, and processing high-frequency sensor telemetry across millions of observations.</p><p>This project delivers an end-to-end Big Data Analytics (BDA) pipeline processing <strong>166,337,089 fifteen-minute sensor readings</strong> collected across <strong>4,810 inductive loop detector stations</strong> in Madrid throughout the calendar year 2024. </p><p>Key architectural and methodological achievements include:</p><p>1. <strong>Decoupled Big Data Architecture</strong>: Transitioned raw CSV ingestion (6.35 GB) into a partitioned, Snappy-compressed columnar Parquet data lake (1.26 GB, 5× storage reduction), fully configured for both local execution and Hadoop Distributed File System (HDFS).</p><p>2. <strong>Data Engineering Diagnostic</strong>: Discovered and resolved a critical encoding anomaly where 152.8 million records stored zero speed despite active traffic flow. Calibrated a deterministic, physics-based baseline across the 401 verified speed-sensing stations.</p><p>3. <strong>Deterministic Congestion Intelligence</strong>: Avoided black-box or hallucinated machine learning labels by deriving sensor-specific 85th-percentile free-flow speeds ($P_{85}$) and critical occupancy thresholds ($occ_{crit}$). Identified 459,372 distinct congestion episodes.</p><p>4. <strong>Dual-Engine Compute & Advanced Query Suite</strong>: Implemented over 120 Spark SQL queries and their PySpark DataFrame twins with zero discrepancy (<code>exceptAll = 0</code>). Executed modified query experiments (<code>_mod</code>) to test operational traffic hypotheses.</p><p>5. <strong>NoSQL Serving & Geospatial Layer</strong>: Deployed MongoDB 8.2 with <code>2dsphere</code> geospatial indexing and document aggregation pipelines (M1–M6) to serve sub-second analytics to an interactive 7-tab Streamlit dashboard.</p><hr><h2>2. System Architecture Blueprint</h2><p>The pipeline adheres to the decoupled Big Data paradigm, separating ingestion, distributed storage, scalable compute, NoSQL serving, and interactive front-end analytics:</p><pre><code>flowchart TD<br>    subgraph Data Sources<br>        RAW["Raw Traffic CSV (6.35 GB)&lt;br/&gt;166.3M rows (15-min intervals)"]<br>        META["Sensor Metadata CSV&lt;br/&gt;5,258 rows (Lat, Lon, District)"]<br>    end<br><br>    subgraph Storage &amp; ETL Layer<br>        ETL["Spark Batch Ingestion &amp; Cleaning&lt;br/&gt;UTC Alignment · Deduplication · Bitmask Parsing"]<br>        PARQUET["Month-Partitioned Parquet Lake (1.26 GB)&lt;br/&gt;Snappy Compression · Predicate Pushdown&lt;br/&gt;HDFS-Ready (hdfs://localhost:9000)"]<br>    end<br><br>    subgraph Compute Engine<br>        SPARK["Apache Spark 3.5 Engine&lt;br/&gt;Catalyst Optimizer · Adaptive Query Execution"]<br>        BASE["Congestion Baseline Engine&lt;br/&gt;P85 Free-Flow Speed · Critical Occupancy"]<br>        SQL["Analytical Query Harness&lt;br/&gt;120+ SQL &amp; PySpark Twins (Groups A–F, T)"]<br>    end<br><br>    subgraph Serving &amp; Visualization<br>        MONGO["MongoDB 8.2 NoSQL Layer&lt;br/&gt;hourly_stats · sensor_profiles · sensors_meta&lt;br/&gt;2dsphere GeoJSON · M1–M6 Aggregations"]<br>        DASH["Streamlit &amp; Plotly Dashboard&lt;br/&gt;7 Interactive Visualisation Modules"]<br>    end<br><br>    RAW --&gt; ETL<br>    META --&gt; ETL<br>    ETL --&gt; PARQUET<br>    PARQUET --&gt; SPARK<br>    SPARK --&gt; BASE<br>    SPARK --&gt; SQL<br>    BASE --&gt; MONGO<br>    SQL --&gt; MONGO<br>    BASE --&gt; DASH<br>    SQL --&gt; DASH<br>    MONGO --&gt; DASH</code></pre><h3>Architectural Component Justification</h3><li><strong>Storage (HDFS / Parquet Lake)</strong>: Traditional relational databases fail on 166M records without immense hardware provisioning. Snappy-compressed Parquet provides columnar projection, eliminating I/O bottlenecks and enabling partition pruning across <code>month=01..12</code>.</li><li><strong>Processing (Apache Spark 3.5)</strong>: Employs in-memory computing with disk-spill safety, broadcast joins for metadata, and Catalyst optimizer query planning.</li><li><strong>Serving (MongoDB 8.2)</strong>: Decouples online reporting queries from batch processing. Pre-aggregated documents allow real-time dashboards to render in milliseconds without querying the 166M-row fact table.</li><li><strong>Presentation (Streamlit & Plotly)</strong>: Interactive visual analytics tool for mobility operators and policymakers.</li><hr><h2>3. Dataset Characteristics & Data Quality Engineering</h2><h3>3.1 Dataset Verification Facts</h3><li><strong>Total Ingested Rows</strong>: 166,337,089</li><li><strong>Reporting Sensors</strong>: 4,810 stations</li><li><strong>Time Coverage</strong>: 2024-01-01 00:00:00 to 2024-12-31 23:45:00 (Madrid local time)</li><li><strong>Time Granularity</strong>: 15 minutes (96 intervals/day; 35,136 maximum intervals per sensor in leap year 2024)</li><li><strong>Data Quality Score</strong>: <strong>99.91% valid readings</strong> (166,183,446 valid rows)</li><li><strong>Primary Key Deduplication</strong>: 0 duplicate pairs across <code>(sensor_id, timestamp)</code></li><h3>3.2 The Zero-Speed Anomaly & Diagnostic Solution</h3><p>During initial profiling, <strong>152,805,005 readings (91.86%)</strong> stored <code>speed = 0</code>. Crucially, <strong>148,758,346 of these readings reported positive flow (<code>flow > 0</code>)</strong>.</p><pre><code>+-----------------------------------------------------------------------------+<br>|                           THE SPEED SENSOR REALITY                          |<br>|                                                                             |<br>|  Total Readings: 166.3M                                                     |<br>|  ├── Speed = 0: 152.8M (91.9%)                                              |<br>|  │    ├── Flow &gt; 0: 148.8M (Loop detector lacks speedometer hardware)       |<br>|  │    └── Flow = 0: 4.0M (True dead traffic / midnight standstill)          |<br>|  └── Speed &gt; 0: 13.5M (8.1%) -&gt; 401 Calibrated Speed Stations               |<br>+-----------------------------------------------------------------------------+</code></pre><p><strong>Diagnostic Finding</strong>: The zero-speed majority is a hardware metering limitation of Madrid's municipal loop detectors, not physical gridlock. Most detectors only monitor flow and occupancy. Computing a naive speed average yields <strong>5.30 km/h</strong>, an absurd distortion.</p><p><strong>Solution</strong>:</p><p>1. All global speed averages explicitly filter out zero-speed readings: <code>AVG(CASE WHEN speed > 0 THEN speed END)</code>.</p><p>2. Operational average speed across positive readings is <strong>65.48 km/h</strong>.</p><p>3. Congestion evaluation is strictly constrained to the <strong>401 sensors</strong> with $\ge 2,000$ positive speed readings, ensuring high statistical validity.</p><hr><h2>4. Physics-Grounded Congestion Engine</h2><p>Rather than relying on uninterpretable machine learning models, this project applies classical <strong>Traffic Flow Theory (Greenshields & Edie frameworks)</strong>:</p><h3>4.1 Sensor Baseline Calibration</h3><p>For each qualifying sensor:</p><p>1. <strong>Free-Flow Reference Speed ($ref\_speed$)</strong>:</p><p>   $$\text{ref\_speed} = P_{85}(\text{speed} \mid \text{flow} > 0, \text{speed} > 0, \text{is\_interpolated} = 0)$$</p><p>   Using the 85th percentile conforms to international civil and traffic engineering standards for unconstrained operating speed.</p><p>2. <strong>Critical Occupancy ($occ\_crit$)</strong>:</p><p>   Calculated by binning occupancy into 1% width intervals ($\ge 30$ readings/bin) and finding the bin that produces maximum mean flow ($\text{capacity point}$).</p><h3>4.2 Classification Rules</h3><p>For every 15-minute slot:</p><li>$\text{Speed Ratio} = \frac{\text{speed}}{\text{ref\_speed}}$</li><li><strong>Normal Flow</strong>: $\text{Speed Ratio} \ge 0.75$</li><li><strong>Moderate Congestion</strong>: $\text{Speed Ratio} < 0.75$</li><li><strong>Heavy Congestion</strong>: $\text{Speed Ratio} < 0.50$ <strong>AND</strong> $\text{Occupancy} \ge occ\_crit$ (guaranteeing density breakdown, not just an isolated slow heavy vehicle).</li><li><strong>No Traffic</strong>: $\text{flow} = 0$.</li><li><strong>No Speed / Unknown</strong>: Sensor without speed baseline.</li><h3>4.3 Episode Identification (Islands & Gaps)</h3><p>Using Spark SQL window functions (<code>LAG()</code> and cumulative sums), continuous congested slots per sensor are stitched into discrete <strong>congestion episodes</strong>, recording start time, end time, duration in minutes, and severity index.</p><li><strong>Total Episodes</strong>: 459,372 episodes identified.</li><li><strong>Mean Duration</strong>: 60.3 minutes.</li><li><strong>Duration Distribution</strong>: 64% resolve in under 30 minutes; 5% persist beyond 4 hours (structural network bottlenecks).</li><hr><h2>5. Complex Query Investigation & Query Modification (<code>_mod</code>) Analysis</h2><p>The project implements over 120 SQL queries across 7 thematic groups, each baseline query paired with an engineered <code>_mod</code> query to evaluate operational hypotheses.</p><h3>Task 1: Multi-Dimensional Aggregation (Query B01 vs B01_mod)</h3><li><strong>Objective</strong>: Aggregate vehicle flow, average speed, and occupancy across the 24 hours of the day.</li><li><strong>Key Insight</strong>: Reveals the canonical bimodal commuter curve. Morning peak occurs at <strong>08:00–09:00</strong> (mean flow 428.76 veh/h; avg speed drops to 63.84 km/h). Evening peak spans <strong>18:00–20:00</strong> (flow 412.35 veh/h; avg speed drops to 62.48 km/h).</li><li><strong>Modification (<code>B01_mod</code>)</strong>: Decomposes the hourly curve into a 2D matrix across Day-of-Week vs. Hour-of-Day, showing that the weekend diurnal pattern shifts to a midday peak at 12:00–14:00.</li><h3>Task 2: Chokepoint Identification & Spatial Ranking (Query D02 vs D02_mod)</h3><li><strong>Objective</strong>: Identify sensors experiencing chronic heavy breakdown and retrieve geographic coordinates.</li><li><strong>Top Bottlenecks</strong>:</li><p>  1. <strong>Sensor 6843</strong> (M-30 North Tunnel Entrance): 82.14% total congestion, <strong>48.92% heavy gridlock</strong>.</p><p>  2. <strong>Sensor 1045</strong> (Paseo de la Castellana Corridor): 71.35% total congestion, <strong>42.18% heavy gridlock</strong>.</p><p>  3. <strong>Sensor 6881</strong> (Salamanca District Arterial): 64.20% total congestion, <strong>38.54% heavy gridlock</strong>.</p><li><strong>Modification (<code>D02_mod</code>)</strong>: Ranks strictly by heavy gridlock rather than total congestion, proving that some corridors suffer perpetual mild delays while others experience catastrophic breakdown.</li><h3>Task 3: Advanced Windowing & Commuter Chronology (Query F06 vs F06_mod)</h3><li><strong>Objective</strong>: Use <code>ROW_NUMBER() OVER (PARTITION BY sensor_id ORDER BY avg_flow DESC)</code> to determine each sensor's peak operational hour.</li><li><strong>Aggregated City Results</strong>:</li><p>  - <strong>Hour 08 (08:00–09:00)</strong>: 1,842 sensors (38.69% of network) reach peak flow simultaneously.</p><p>  - <strong>Hour 19 (19:00–20:00)</strong>: 1,215 sensors (25.52% of network) reach evening peak flow.</p><li><strong>Modification (<code>F06_mod</code>)</strong>: Compares <code>ROW_NUMBER()</code>, <code>RANK()</code>, and <code>DENSE_RANK()</code>. Proves that ties in sensor flow are arbitrarily broken by <code>ROW_NUMBER()</code>, whereas <code>DENSE_RANK()</code> preserves tied operational intensities.</li><h3>Task 4: Seasonal Dynamics & The August Effect (Query C05 vs C05_mod)</h3><li><strong>Objective</strong>: Measure monthly evaluated readings and congestion proportions.</li><li><strong>Findings</strong>:</li><p>  - <strong>October Crisis</strong>: Peak congestion month at <strong>21.59%</strong> (5.73% heavy breakdown).</p><p>  - <strong>August Holiday Lull</strong>: Heavy congestion drops to <strong>0.37%</strong> (15-fold reduction).</p><li><strong>Modification (<code>C05_mod</code>)</strong>: Applies <code>LAG()</code> across monthly intervals to compute month-over-month velocity drop. August to September shows the sharpest network velocity drop (-4.21%), followed by September to October (-3.81%).</li><hr><h2>6. NoSQL Serving Layer (MongoDB 8.2)</h2><p>To prevent front-end dashboards from loading heavy Spark queries, MongoDB serves pre-aggregated document collections:</p><table>
+<tr><th>Collection Name</th><th>Document Count</th><th>Document Structure & Purpose</th></tr>
+<tr><td><code>hourly_stats</code></td><td>576</td><td>Pre-calculated 24-hr flow, speed, and occupancy by month and day type</td></tr>
+<tr><td><code>monthly_stats</code></td><td>12</td><td>Network-wide monthly volume and velocity trends</td></tr>
+<tr><td><code>sensor_month_congestion</code></td><td>56,815</td><td>Monthly breakdown of moderate, heavy, and evaluated readings per sensor</td></tr>
+<tr><td><code>sensor_profiles</code></td><td>4,769</td><td>Hierarchical documents containing metadata and embedded 24-hr diurnal arrays</td></tr>
+<tr><td><code>sensors_meta</code></td><td>5,258</td><td>Sensor coordinates with <code>2dsphere</code> geospatial index for spatial radius searches</td></tr>
+</table><h3>Aggregation Pipelines (M1–M6)</h3><li><strong>M1</strong>: Top 10 congested sensors in July with $\ge 1,000$ evaluated readings.</li><li><strong>M2</strong>: Summer hourly speed curve grouping across June, July, and August.</li><li><strong>M3</strong>: Slowest operating hour per sensor using array <code>$unwind</code>, sort, and <code>$first</code>.</li><li><strong>M4</strong>: District-level heavy congestion ranking using <code>$lookup</code> join with <code>sensors_meta</code>.</li><li><strong>M5</strong>: Weekday vs. weekend macro flow and speed comparison.</li><li><strong>M6</strong>: Month-over-month velocity delta using <code>$setWindowFields</code> and <code>$shift</code>.</li><hr><h2>7. Performance Benchmarking & Big Data Justification</h2><table>
+<tr><th>Metric / Dimension</th><th>Single-Node Pandas</th><th>Apache Spark (Local / HDFS Lake)</th><th>Advantage of Big Data Architecture</th></tr>
+<tr><td><strong>Memory Footprint</strong></td><td><strong>33.33 GB</strong> (extrapolated from 1M-sample deep profile)</td><td><strong>Spill-to-disk + bounded JVM heap</strong> (10 GB driver)</td><td>Prevents Out-Of-Memory (OOM) fatal crashes on 166.3M rows</td></tr>
+<tr><td><strong>Storage Footprint</strong></td><td>6.35 GB (Raw uncompressed CSV)</td><td><strong>1.26 GB</strong> (Snappy Parquet)</td><td><strong>5× storage compression</strong></td></tr>
+<tr><td><strong>I/O Efficiency</strong></td><td>Full table scan required for every query</td><td>Month partition pruning + Column projection</td><td>Skips up to 92% of disk scan volume on monthly queries</td></tr>
+<tr><td><strong>Execution Scaling</strong></td><td>Single-threaded CPU bottleneck</td><td>Parallelized over 36 logical cores via Catalyst optimizer</td><td>Linearly scales with core allocation</td></tr>
+</table><hr><h2>8. Urban Mobility & Policy Recommendations</h2><p>Based on empirical evidence from 166.3M records:</p><p>1. <strong>Dynamic Congestion Management in Districts 4 (Salamanca) & 5 (Chamartín)</strong>:</p><p>   Salamanca exhibits the city's highest heavy congestion rate (3.75%). Implement real-time variable speed messaging and dynamic traffic signal control at M-30 approach funnels between 08:00 and 09:15.</p><p>2. <strong>Public Transit Adaptive Scheduling</strong>:</p><p>   Transit authorities (EMT Madrid & Metro) should schedule 25% surplus frequency in October and November to absorb commuter shifts, while scheduling fleet maintenance during the August lull.</p><p>3. <strong>Sensor Infrastructure Modernization</strong>:</p><p>   Deploy software-based virtual speed estimation ($v = \text{flow} / (\text{density} \times g)$) on the 4,386 loop detectors that currently record flow but lack speed sensors, instantly scaling speed observability from 401 stations to the entire 4,810-station network.</p><hr><h2>9. Conclusion</h2><p>This project successfully proves that combining Apache Spark's distributed computing engine, a partitioned Parquet data lake, and MongoDB's NoSQL serving layer provides a resilient, highly scalable big data framework for smart city urban mobility analytics. By grounding the analytics in empirical traffic flow theory rather than opaque heuristics, the resulting insights provide actionable, statistically verified guidance for metropolitan traffic engineering.</p>
+</div>
+</body>
+</html>

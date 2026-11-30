@@ -1,7 +1,7 @@
 """Streamlit dashboard: GO-MO 2024 smart urban traffic congestion analysis.
 
-Redesigned with production-grade SaaS aesthetics, Lucide vector icons,
-clean typography, and standardized Plotly themes.
+Production-grade SaaS analytics interface with Lucide vector icons,
+dual-axis diurnal profiles, interactive spatial maps, and full filter wiring.
 """
 import os
 import sys
@@ -16,6 +16,8 @@ if D_DIR not in sys.path:
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 from dashboard.theme import (
@@ -29,8 +31,6 @@ from dashboard.theme import (
     SCALE_FLOW,
     PALETTE_PRIMARY,
     PALETTE_SECONDARY,
-    PALETTE_SUCCESS,
-    PALETTE_WARNING,
     PALETTE_DANGER,
 )
 
@@ -63,10 +63,9 @@ except ModuleNotFoundError:
 
 st.set_page_config(
     page_title="GO-MO 2024 Traffic Intelligence",
-    layout="wide"
+    layout="wide",
 )
 
-# Apply global CSS design system
 inject_theme()
 
 D = os.path.join(os.path.dirname(__file__), "data")
@@ -110,7 +109,7 @@ render_hero_header(
     title="Urban Traffic Congestion & Network Intelligence",
     subtitle="Madrid GO-MO Sensor Pipeline (2024) · Apache Spark 3.5 Core · Columnar Parquet Lake · Rule-Based Congestion Baseline",
     badge_text="2024 Madrid Telemetry Baseline",
-    status_text="166,337,089 Readings Processed"
+    status_text="166,337,089 Readings Processed",
 )
 
 # ----------------- SIDEBAR FILTERS & CONTROLS -----------------
@@ -119,14 +118,31 @@ sliders_icon = lucide_icon("sliders", size=13, color="#64748B")
 
 st.sidebar.markdown(f'<div class="sidebar-section-title">{filter_icon} Dataset Filters</div>', unsafe_allow_html=True)
 
-months = st.sidebar.multiselect(
-    "Observation Months",
-    list(range(1, 13)),
-    default=list(range(1, 13)),
-    format_func=lambda m: f"Month {m:02d}"
+season_preset = st.sidebar.selectbox(
+    "Seasonal Preset",
+    ["Full Year (2024)", "Peak Autumn (Sep–Nov)", "Summer Lull (Jul–Aug)", "Winter (Jan–Feb, Dec)", "Custom"],
+    index=0,
 )
-if not months:
-    months = list(range(1, 13))
+preset_map = {
+    "Full Year (2024)": list(range(1, 13)),
+    "Peak Autumn (Sep–Nov)": [9, 10, 11],
+    "Summer Lull (Jul–Aug)": [7, 8],
+    "Winter (Jan–Feb, Dec)": [1, 2, 12],
+}
+default_months = preset_map.get(season_preset, list(range(1, 13)))
+
+if season_preset == "Custom":
+    months = st.sidebar.multiselect(
+        "Observation Months",
+        list(range(1, 13)),
+        default=list(range(1, 13)),
+        format_func=lambda m: f"Month {m:02d}",
+    )
+    if not months:
+        months = list(range(1, 13))
+else:
+    months = default_months
+    st.sidebar.caption(f"Active months: {', '.join(f'{m:02d}' for m in months)}")
 
 day = st.sidebar.radio("Schedule Partition", ["All", "Weekday", "Weekend"])
 
@@ -138,7 +154,7 @@ sensor_limit = st.sidebar.slider(
     max_value=100,
     value=20,
     step=5,
-    help="Limits the number of top sensors displayed in rankings, tables, and hotspot charts."
+    help="Limits the number of top sensors displayed in rankings, tables, and hotspot charts.",
 )
 
 max_possible_eval = max(1000, len(months) * 2880)
@@ -151,15 +167,17 @@ min_eval = st.sidebar.slider(
     max_value=max_possible_eval,
     value=default_min_eval,
     step=step_eval,
-    help="Excludes sensors with sparse telemetry during the selected month window."
+    help="Excludes sensors with sparse telemetry during the selected month window.",
 )
 
 # Compute qualifying sensors safely
 if not sm.empty:
     s_raw = sm[sm.month.isin(months)].groupby("sensor_id").agg(
-        n_eval=("n_eval", "sum"), n_mod=("n_mod", "sum"), n_heavy=("n_heavy", "sum"),
+        n_eval=("n_eval", "sum"),
+        n_mod=("n_mod", "sum"),
+        n_heavy=("n_heavy", "sum"),
         **({"lat": ("lat", "first"), "lon": ("lon", "first")} if "lat" in sm.columns else {}),
-        **({"district": ("district", "first")} if "district" in sm.columns else {})
+        **({"district": ("district", "first")} if "district" in sm.columns else {}),
     ).reset_index()
     s = s_raw[s_raw.n_eval >= min_eval].copy()
     s["pct_congested"] = 100.0 * (s["n_mod"] + s["n_heavy"]) / s["n_eval"].clip(lower=1)
@@ -191,7 +209,7 @@ tabs = st.tabs([
     "Anomaly Detection",
     "Sensor Health",
     "Performance Lab",
-    "Observations & Report"
+    "Observations & Report",
 ])
 
 # ----------------- TAB 1: OVERVIEW & DIURNAL PROFILES -----------------
@@ -201,11 +219,10 @@ with tabs[0]:
         h = h[h.is_weekend == (day == "Weekend")]
     T = h[["n", "n_f", "sum_speed_f", "sum_flow", "sum_occ", "n_eval", "n_mod", "n_heavy"]].sum()
 
-    # Hero KPI Cards
     valid_readings = int(T.n)
-    mean_speed_val = T.sum_speed_f / max(T.n_f, 1)
-    mean_flow_val = T.sum_flow / max(T.n, 1)
-    congested_pct = 100 * (T.n_mod + T.n_heavy) / max(T.n_eval, 1)
+    mean_speed_val = (T.sum_speed_f / T.n_f) if (T.n_f > 0 and pd.notna(T.sum_speed_f)) else 0.0
+    mean_flow_val = (T.sum_flow / T.n) if (T.n > 0 and pd.notna(T.sum_flow)) else 0.0
+    congested_pct = (100.0 * (T.n_mod + T.n_heavy) / T.n_eval) if T.n_eval > 0 else 0.0
 
     kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
     with kpi_col1:
@@ -257,24 +274,42 @@ with tabs[0]:
 
     render_section_title(
         "Diurnal & Monthly Traffic Profiles",
-        "Diurnal curve and seasonal variation across evaluated observation intervals.",
-        icon_name="clock"
+        "Dual-axis diurnal curve, seasonal flow variation, and weekday/weekend schedule comparison.",
+        icon_name="clock",
     )
 
     g = h.groupby("hour")[["n", "n_f", "sum_speed_f", "sum_flow", "sum_occ"]].sum().reset_index()
     g["Mean flow (veh/h)"] = mean(g.sum_flow, g.n)
     g["Mean speed (km/h)"] = mean(g.sum_speed_f, g.n_f)
 
-    fig_diurnal = px.line(
-        g,
-        x="hour",
-        y=["Mean flow (veh/h)", "Mean speed (km/h)"],
-        markers=True,
-        color_discrete_sequence=[PALETTE_PRIMARY, PALETTE_SECONDARY],
-        labels={"hour": "Hour of Day", "value": "Metric Value", "variable": "Metric"}
+    fig_diurnal = make_subplots(specs=[[{"secondary_y": True}]])
+    fig_diurnal.add_trace(
+        go.Scatter(
+            x=g["hour"],
+            y=g["Mean flow (veh/h)"],
+            name="Mean Flow (veh/h)",
+            mode="lines+markers",
+            line=dict(color=PALETTE_PRIMARY, width=2.5),
+            marker=dict(size=6),
+        ),
+        secondary_y=False,
     )
-    style_plot(fig_diurnal, height=360, title="Hourly Diurnal Traffic Profile (Filtered Window)")
-    st.plotly_chart(fig_diurnal, use_container_width=True)
+    fig_diurnal.add_trace(
+        go.Scatter(
+            x=g["hour"],
+            y=g["Mean speed (km/h)"],
+            name="Mean Speed (km/h)",
+            mode="lines+markers",
+            line=dict(color=PALETTE_DANGER, width=2.5, dash="dot"),
+            marker=dict(size=6),
+        ),
+        secondary_y=True,
+    )
+    style_plot(fig_diurnal, height=360, title="Hourly Diurnal Traffic Profile: Flow vs Speed (Filtered Window)")
+    fig_diurnal.update_xaxes(title_text="Hour of Day", dtick=2)
+    fig_diurnal.update_yaxes(title_text="Mean Flow (veh/h)", secondary_y=False)
+    fig_diurnal.update_yaxes(title_text="Mean Speed (km/h)", secondary_y=True, showgrid=False)
+    st.plotly_chart(fig_diurnal, width="stretch")
 
     col_m1, col_m2 = st.columns(2)
     with col_m1:
@@ -286,14 +321,16 @@ with tabs[0]:
             y="Mean flow",
             color="Mean flow",
             color_continuous_scale=SCALE_FLOW,
-            labels={"month": "Month of Year", "Mean flow": "Mean Flow (veh/h)"}
+            labels={"month": "Month of Year", "Mean flow": "Mean Flow (veh/h)"},
         )
         style_plot(fig_monthly, height=320, title="Monthly Mean Traffic Flow (veh/h)")
-        st.plotly_chart(fig_monthly, use_container_width=True)
+        fig_monthly.update_xaxes(dtick=1)
+        st.plotly_chart(fig_monthly, width="stretch")
 
     with col_m2:
-        if not daytype.empty:
-            d = daytype[daytype.hour.notna()].copy()
+        h_all_days = hourly[hourly.month.isin(months)]
+        if not h_all_days.empty:
+            d = h_all_days.groupby(["is_weekend", "hour"])[["n", "sum_flow"]].sum().reset_index()
             d["Mean flow"] = mean(d.sum_flow, d.n)
             d["Schedule"] = d.is_weekend.map({True: "Weekend", False: "Weekday"})
             fig_dt = px.line(
@@ -303,15 +340,35 @@ with tabs[0]:
                 color="Schedule",
                 markers=True,
                 color_discrete_sequence=[PALETTE_PRIMARY, PALETTE_SECONDARY],
-                labels={"hour": "Hour of Day", "Mean flow": "Mean Flow (veh/h)"}
+                labels={"hour": "Hour of Day", "Mean flow": "Mean Flow (veh/h)"},
             )
-            style_plot(fig_dt, height=320, title="Weekday Commuter Peak vs Weekend Volume")
-            st.plotly_chart(fig_dt, use_container_width=True)
+            style_plot(fig_dt, height=320, title="Weekday Commuter Peak vs Weekend Volume (Filtered Months)")
+            fig_dt.update_xaxes(dtick=2)
+            st.plotly_chart(fig_dt, width="stretch")
+
+    # Day-of-week x Hour Heatmap (uses dow_hour.parquet)
+    if not dh.empty:
+        dh_f = dh[dh.month.isin(months)]
+        if not dh_f.empty:
+            dh_agg = dh_f.groupby(["dow", "hour"])[["n_mod", "n_heavy", "n_eval"]].sum().reset_index()
+            dh_agg["pct_congested"] = 100.0 * (dh_agg["n_mod"] + dh_agg["n_heavy"]) / dh_agg["n_eval"].clip(lower=1)
+            dow_names = {1: "Sun", 2: "Mon", 3: "Tue", 4: "Wed", 5: "Thu", 6: "Fri", 7: "Sat"}
+            dh_agg["Day"] = dh_agg["dow"].map(dow_names).fillna(dh_agg["dow"].astype(str))
+            piv_dh = dh_agg.pivot(index="dow", columns="hour", values="pct_congested")
+            piv_dh.index = [dow_names.get(i, str(i)) for i in piv_dh.index]
+            fig_dh = px.imshow(
+                piv_dh,
+                labels=dict(x="Hour of Day", y="Day of Week", color="Congested %"),
+                color_continuous_scale=SCALE_CONGESTION,
+                aspect="auto",
+            )
+            style_plot(fig_dh, height=290, title="Weekly Rhythm: Congestion Share (%) by Day of Week & Hour")
+            st.plotly_chart(fig_dh, width="stretch")
 
     render_section_title(
         "Variable Distributions & Linear Correlation",
         "Parametric distributions and Pearson correlation matrix across traffic intensity variables.",
-        icon_name="bar-chart-3"
+        icon_name="bar-chart-3",
     )
 
     a, b, c = st.columns(3)
@@ -319,75 +376,133 @@ with tabs[0]:
         fig_s = px.bar(
             dist_speed, x="bin", y="n", log_y=True,
             color_discrete_sequence=[PALETTE_PRIMARY],
-            labels={"bin": "Speed Bin (km/h)", "n": "Count (log)"}
+            labels={"bin": "Speed Bin (km/h)", "n": "Count (log)"},
         )
         style_plot(fig_s, height=280, title="Speed Distribution (km/h)")
-        a.plotly_chart(fig_s, use_container_width=True)
+        a.plotly_chart(fig_s, width="stretch")
 
     if not dist_flow.empty:
         fig_f = px.bar(
             dist_flow, x="bin", y="n", log_y=True,
             color_discrete_sequence=[PALETTE_SECONDARY],
-            labels={"bin": "Flow Bin (veh/h)", "n": "Count (log)"}
+            labels={"bin": "Flow Bin (veh/h)", "n": "Count (log)"},
         )
         style_plot(fig_f, height=280, title="Flow Distribution (veh/h)")
-        b.plotly_chart(fig_f, use_container_width=True)
+        b.plotly_chart(fig_f, width="stretch")
 
     if not dist_occ.empty:
         fig_o = px.bar(
             dist_occ, x="bin", y="n", log_y=True,
             color_discrete_sequence=["#0D9488"],
-            labels={"bin": "Occupancy Bin (%)", "n": "Count (log)"}
+            labels={"bin": "Occupancy Bin (%)", "n": "Count (log)"},
         )
         style_plot(fig_o, height=280, title="Occupancy Distribution (%)")
-        c.plotly_chart(fig_o, use_container_width=True)
+        c.plotly_chart(fig_o, width="stretch")
 
     if not corr.empty:
-        st.markdown("**Pearson Linear Correlation Matrix**")
-        st.dataframe(
-            corr.T.rename(columns={0: "Pearson Correlation r"}),
-            use_container_width=True
-        )
+        row_c = corr.iloc[0]
+        r_fs = float(row_c["r_flow_speed"])
+        r_os = float(row_c["r_occ_speed"])
+        r_fo = float(row_c["r_flow_occ"])
+        n_corr = int(row_c["n"])
+
+        corr_col1, corr_col2 = st.columns([1.2, 1])
+        with corr_col1:
+            mat = pd.DataFrame(
+                [
+                    [1.0, r_fs, r_fo],
+                    [r_fs, 1.0, r_os],
+                    [r_fo, r_os, 1.0],
+                ],
+                index=["Flow (veh/h)", "Speed (km/h)", "Occupancy (%)"],
+                columns=["Flow (veh/h)", "Speed (km/h)", "Occupancy (%)"],
+            )
+            fig_corr = px.imshow(
+                mat,
+                text_auto=".3f",
+                zmin=-1,
+                zmax=1,
+                color_continuous_scale=["#EF4444", "#F8FAFC", "#2563EB"],
+            )
+            style_plot(fig_corr, height=280, title=f"Pearson Correlation Matrix (n = {n_corr:,})")
+            st.plotly_chart(fig_corr, width="stretch")
+
+        with corr_col2:
+            st.markdown("**Pairwise Pearson Correlations**")
+            corr_summary = pd.DataFrame([
+                {"Variable Pair": "Flow vs Occupancy", "Pearson r": round(r_fo, 4), "Interpretation": "Moderate positive (volume builds density)"},
+                {"Variable Pair": "Occupancy vs Speed", "Pearson r": round(r_os, 4), "Interpretation": "Negative (higher density slows traffic)"},
+                {"Variable Pair": "Flow vs Speed", "Pearson r": round(r_fs, 4), "Interpretation": "Weak positive (pooled across road types)"},
+            ])
+            st.dataframe(corr_summary, width="stretch", hide_index=True)
 
     # Sensor Drill-down
     render_section_title(
         "Corridor & Sensor Individual Drill-Down",
         "Detailed inspection of individual sensor profiles and congestion ranking.",
-        icon_name="compass"
+        icon_name="compass",
     )
 
     if not s.empty:
-        top_sensors = s.sort_values("pct_congested", ascending=False).head(sensor_limit)
+        top_sensors = s.sort_values("pct_congested", ascending=False).head(sensor_limit).copy()
+        top_sensors["sensor_label"] = top_sensors["sensor_id"].astype(str)
         fig_top = px.bar(
             top_sensors,
             x="pct_congested",
-            y="sensor_id",
+            y="sensor_label",
             orientation="h",
             color="pct_congested",
             color_continuous_scale=SCALE_CONGESTION,
-            labels={"pct_congested": "Congested Share (%)", "sensor_id": "Sensor ID"}
+            labels={"pct_congested": "Congested Share (%)", "sensor_label": "Sensor ID"},
         )
-        fig_top.update_layout(yaxis=dict(autorange="reversed"))
-        style_plot(fig_top, height=max(360, len(top_sensors) * 20), title=f"Top {len(top_sensors)} Congested Corridors (Threshold ≥ {min_eval} readings)")
-        st.plotly_chart(fig_top, use_container_width=True)
+        style_plot(fig_top, height=max(360, len(top_sensors) * 22), title=f"Top {len(top_sensors)} Congested Corridors (Threshold ≥ {min_eval:,} readings)")
+        fig_top.update_yaxes(autorange="reversed", type="category")
+        st.plotly_chart(fig_top, width="stretch")
 
-        pick = st.selectbox("Select Sensor for Diurnal Analysis", sorted(s.sensor_id.unique()))
-        p = sh[sh.sensor_id == pick].sort_values("hour").copy()
+        pick = st.selectbox("Select Sensor for Diurnal Analysis", sorted(s.sensor_id.astype(str).unique()))
+        sel_row = s[s.sensor_id.astype(str) == pick].iloc[0]
+        road_name = "Unnamed Segment"
+        if not ep_summary.empty:
+            match_ep = ep_summary[ep_summary.sensor_id.astype(str) == pick]
+            if not match_ep.empty:
+                raw_name = match_ep.iloc[0].get("osm_name")
+                if pd.notna(raw_name) and str(raw_name).strip():
+                    road_name = str(raw_name)
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Selected Sensor", f"#{pick}", delta=road_name[:28])
+        m2.metric("District", f"District {int(sel_row['district'])}" if pd.notna(sel_row.get("district")) else "N/A")
+        m3.metric("Evaluated Intervals", f"{int(sel_row['n_eval']):,}")
+        m4.metric("Congested Share", f"{sel_row['pct_congested']:.2f}%")
+
+        p = sh[sh.sensor_id.astype(str) == pick].sort_values("hour").copy()
         if not p.empty:
             p["Mean Speed (km/h)"] = mean(p.sum_speed_f, p.n_f)
             p["Congested Share (%)"] = 100 * (p.n_mod + p.n_heavy) / p.n_eval.clip(lower=1)
-            fig_p = px.line(
-                p,
-                x="hour",
-                y=["Mean Speed (km/h)", "Congested Share (%)"],
-                markers=True,
-                color_discrete_sequence=[PALETTE_PRIMARY, PALETTE_DANGER],
-                labels={"hour": "Hour of Day", "value": "Metric", "variable": "Indicator"}
+            fig_p = make_subplots(specs=[[{"secondary_y": True}]])
+            fig_p.add_trace(
+                go.Scatter(
+                    x=p["hour"], y=p["Mean Speed (km/h)"],
+                    name="Mean Speed (km/h)", mode="lines+markers",
+                    line=dict(color=PALETTE_PRIMARY, width=2.5),
+                ),
+                secondary_y=False,
             )
-            style_plot(fig_p, height=340, title=f"Sensor {pick}: Hourly Speed vs Congestion Profile")
-            st.plotly_chart(fig_p, use_container_width=True)
+            fig_p.add_trace(
+                go.Scatter(
+                    x=p["hour"], y=p["Congested Share (%)"],
+                    name="Congested Share (%)", mode="lines+markers",
+                    line=dict(color=PALETTE_DANGER, width=2.5),
+                ),
+                secondary_y=True,
+            )
+            style_plot(fig_p, height=340, title=f"Sensor {pick} ({road_name}): Hourly Speed vs Congestion Profile")
+            fig_p.update_xaxes(title_text="Hour of Day", dtick=2)
+            fig_p.update_yaxes(title_text="Mean Speed (km/h)", secondary_y=False)
+            fig_p.update_yaxes(title_text="Congested Share (%)", secondary_y=True, showgrid=False)
+            st.plotly_chart(fig_p, width="stretch")
     else:
-        render_callout(f"No sensors satisfy the threshold of ≥ {min_eval} evaluated readings in the selected month window. Adjust the sidebar slider.", kind="alert", icon_name="alert-circle")
+        render_callout(f"No sensors satisfy the threshold of ≥ {min_eval:,} evaluated readings in the selected month window. Adjust the sidebar slider.", kind="alert", icon_name="alert-circle")
 
 # ----------------- TAB 2: CONGESTION INTELLIGENCE -----------------
 with tabs[1]:
@@ -399,7 +514,7 @@ with tabs[1]:
             render_callout("Episode summary dataset is currently unavailable.", kind="info")
     with sub_tabs[1]:
         if not sm.empty:
-            render_hotspot_evolution_view(sm, ep_summary, months, sensor_limit)
+            render_hotspot_evolution_view(sm, ep_summary, months, sensor_limit, min_eval=min_eval)
         else:
             render_callout("Monthly sensor spatial dataset is currently unavailable.", kind="info")
     with sub_tabs[2]:
@@ -423,7 +538,7 @@ with tabs[2]:
             render_callout("Traffic efficiency dataset is currently unavailable.", kind="info")
     with sub_perf[2]:
         if not dm.empty:
-            render_comparison_engine_view(sh, sm, dm)
+            render_comparison_engine_view(sh, sm, dm, hourly=hourly, daytype=daytype, months=months)
         else:
             render_callout("District comparison dataset is currently unavailable.", kind="info")
 
@@ -460,11 +575,12 @@ with tabs[6]:
     render_section_title(
         "Empirical Research Findings & Methodology",
         "Comprehensive synthesis of verified dataset characteristics, analytical derivations, and infrastructure behavior.",
-        icon_name="file-text"
+        icon_name="file-text",
     )
     p = os.path.join(REPORTS, "observations.md")
     if os.path.exists(p):
-        st.markdown(open(p, encoding="utf-8").read())
+        with open(p, encoding="utf-8") as f:
+            st.markdown(f.read())
     else:
         render_callout("Observations markdown report not located at reports/observations.md.", kind="info")
 

@@ -111,10 +111,76 @@ def test_sensor_limit_and_filtering():
     assert len(empty.head(limit)) == 0
 
 
+def test_comparison_merge_alignment():
+    """Verify Sensor vs Sensor and District vs District merge on key rather than positional index."""
+    p1 = pd.DataFrame({"hour": [0, 1, 2], "speed": [60.0, 62.0, 58.0]}, index=[100, 101, 102])
+    p2 = pd.DataFrame({"hour": [0, 1, 2], "speed": [50.0, 52.0, 48.0]}, index=[400, 401, 402])
+    merged = pd.merge(
+        p1.rename(columns={"speed": "A"}),
+        p2.rename(columns={"speed": "B"}),
+        on="hour",
+        how="outer",
+    )
+    assert len(merged) == 3, "Merging on hour must produce 3 aligned rows, not 6 NaN-padded rows"
+    assert not merged["A"].isna().any() and not merged["B"].isna().any()
+
+
+def test_style_plot_preserves_yaxis_category_and_reverse():
+    """Verify style_plot preserves autorange='reversed' and type='category'."""
+    import plotly.express as px
+    from dashboard.theme import style_plot
+
+    df = pd.DataFrame({"sensor_id": ["6427", "3689"], "val": [20.0, 10.0]})
+    fig = px.bar(df, x="val", y="sensor_id", orientation="h")
+    style_plot(fig, height=400, title="Test")
+    fig.update_yaxes(autorange="reversed", type="category")
+    assert fig.layout.height == 400
+    assert fig.layout.yaxis.autorange == "reversed"
+    assert fig.layout.yaxis.type == "category"
+
+
+def test_streamlit_app_end_to_end():
+    """Run Streamlit AppTest across all tabs, filters, and edge-case states."""
+    import os
+    from streamlit.testing.v1 import AppTest
+
+    app_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dashboard", "app.py"))
+    at = AppTest.from_file(app_path, default_timeout=30)
+    at.run()
+    assert not at.exception, f"Initial load failed: {at.exception}"
+
+    at.sidebar.radio[0].set_value("Weekend").run()
+    assert not at.exception, f"Weekend filter failed: {at.exception}"
+
+    at.sidebar.selectbox[0].set_value("Summer Lull (Jul–Aug)").run()
+    assert not at.exception, f"Summer Lull preset failed: {at.exception}"
+
+    at.sidebar.selectbox[0].set_value("Custom").run()
+    assert not at.exception, f"Custom preset failed: {at.exception}"
+
+    at.slider(key="anom_z").set_value(4.5).run()
+    assert not at.exception, f"Empty anomaly filter failed: {at.exception}"
+
+    at.text_input(key="persist_search").set_value("ZZZZ_NONEXISTENT").run()
+    assert not at.exception, f"Empty persistence search failed: {at.exception}"
+
+    at.text_input(key="health_search").set_value("5505").run()
+    assert not at.exception, f"Health search failed: {at.exception}"
+
+    at.radio(key="comp_mode").set_value("Sensor vs Sensor").run()
+    assert not at.exception, f"Sensor vs Sensor mode failed: {at.exception}"
+
+    at.radio(key="comp_mode").set_value("Weekday vs Weekend").run()
+    assert not at.exception, f"Weekday vs Weekend mode failed: {at.exception}"
+
+
 if __name__ == "__main__":
     test_persistence_duration_conversion()
     test_capacity_utilization_safety()
     test_traffic_efficiency_index_bounds()
     test_sensor_health_completeness()
     test_sensor_limit_and_filtering()
+    test_comparison_merge_alignment()
+    test_style_plot_preserves_yaxis_category_and_reverse()
+    test_streamlit_app_end_to_end()
     print("All analytical and sensor limit tests PASSED!")

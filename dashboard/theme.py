@@ -42,6 +42,9 @@ def lucide_icon(name: str, size: int = 16, color: str = "currentColor", stroke_w
         "file-text": '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/>',
         "terminal": '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
         "compass": '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
+        "download": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+        "search": '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+        "git-compare": '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>',
     }
     inner = paths.get(name, '<circle cx="12" cy="12" r="10"/>')
     return (
@@ -65,6 +68,15 @@ html, body, [class*="css"] {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
     letter-spacing: -0.011em;
     color: #0F172A;
+}
+
+.hero-stat-value, div[data-testid="stMetricValue"], .sidebar-stat-value {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Subtle page background */
+.stApp {
+    background-color: #F8FAFC;
 }
 
 /* Hide default streamlit clutter */
@@ -429,33 +441,19 @@ SCALE_VIRIDIS_CLEAN = ["#F0FDF4", "#BBF7D0", "#34D399", "#059669", "#064E3B"]
 def style_plot(fig: go.Figure, height: int = 380, title: str = None) -> go.Figure:
     """Apply professional, publication-grade styling to any Plotly chart."""
     font_family = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-    
+
     layout_update = dict(
         font=dict(family=font_family, size=12, color="#475569"),
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#FFFFFF",
-        margin=dict(l=40, r=20, t=44 if title else 24, b=40),
+        margin=dict(l=44, r=24, t=48 if title else 24, b=40),
         height=height,
         hoverlabel=dict(
             bgcolor="#0F172A",
             font_size=12,
             font_family=font_family,
             font_color="#FFFFFF",
-            bordercolor="#0F172A"
-        ),
-        xaxis=dict(
-            gridcolor="#F1F5F9",
-            linecolor="#E2E8F0",
-            zerolinecolor="#E2E8F0",
-            tickfont=dict(size=11, color="#64748B"),
-            title=dict(font=dict(size=12, color="#334155", family=font_family)),
-        ),
-        yaxis=dict(
-            gridcolor="#F1F5F9",
-            linecolor="#E2E8F0",
-            zerolinecolor="#E2E8F0",
-            tickfont=dict(size=11, color="#64748B"),
-            title=dict(font=dict(size=12, color="#334155", family=font_family)),
+            bordercolor="#0F172A",
         ),
         legend=dict(
             orientation="h",
@@ -464,20 +462,34 @@ def style_plot(fig: go.Figure, height: int = 380, title: str = None) -> go.Figur
             xanchor="right",
             x=1,
             font=dict(size=11, color="#475569"),
-            bgcolor="rgba(255,255,255,0.8)"
-        )
+            bgcolor="rgba(255,255,255,0.85)",
+        ),
     )
-    
+
     if title:
         layout_update["title"] = dict(
             text=title,
             font=dict(size=13.5, color="#0F172A", family=font_family, weight=600),
             x=0,
             xanchor="left",
-            y=0.98
+            y=0.98,
         )
-        
+
     fig.update_layout(**layout_update)
+    fig.update_xaxes(
+        gridcolor="#F1F5F9",
+        linecolor="#E2E8F0",
+        zerolinecolor="#E2E8F0",
+        tickfont=dict(size=11, color="#64748B"),
+        title_font=dict(size=12, color="#334155", family=font_family),
+    )
+    fig.update_yaxes(
+        gridcolor="#F1F5F9",
+        linecolor="#E2E8F0",
+        zerolinecolor="#E2E8F0",
+        tickfont=dict(size=11, color="#64748B"),
+        title_font=dict(size=12, color="#334155", family=font_family),
+    )
     return fig
 
 
